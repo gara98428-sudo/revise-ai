@@ -1,32 +1,48 @@
 <!doctype html>
-<html lang="en-GB" data-theme="dark">
+<html lang="en-GB">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ReviseAI — Plan smarter. Revise faster. Achieve more.</title>
-<meta name="description" content="ReviseAI is the all-in-one revision platform for GCSE, A-Level, AS Level and BTEC. Personalised plans, AI flashcards, mock quizzes, an AI tutor, and friendly competition.">
+<meta name="description" content="ReviseAI is the AI revision platform for GCSE, A-Level and BTEC students. Personalised exam plans, AI flashcards, quizzes, AI tutor, friend leaderboards and progress tracking.">
 <link rel="canonical" href="https://reviseaii.co.uk/">
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" id="favicon" type="image/svg+xml" href="/favicon.svg">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ReviseAI">
 <meta property="og:title" content="ReviseAI — Plan smarter. Revise faster. Achieve more.">
-<meta property="og:description" content="Personalised plans, AI flashcards, mock quizzes, an AI tutor and friend leaderboards. Free for every student. Forever.">
+<meta property="og:description" content="ReviseAI is the AI revision platform for GCSE, A-Level and BTEC students. Personalised exam plans, AI flashcards, quizzes, AI tutor, friend leaderboards and progress tracking.">
 <meta property="og:url" content="https://reviseaii.co.uk/">
 <meta name="twitter:card" content="summary">
-<meta name="theme-color" content="#0A0F1A">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/styles.css">
 <script>
-  // Apply saved theme before first paint to avoid a flash.
-  try { document.documentElement.dataset.theme = localStorage.getItem('reviseai_theme') || 'dark'; } catch (e) {}
+  // Theme before first paint: saved choice wins, otherwise follow the system
+  // (matches the original site's behaviour and storage key).
+  try {
+    var saved = localStorage.getItem('reviseai-theme');
+    document.documentElement.dataset.theme =
+      (saved === 'dark' || saved === 'light') ? saved
+      : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  } catch (e) { document.documentElement.dataset.theme = 'light'; }
 </script>
 </head>
 <body>
 <div id="app" aria-live="polite"></div>
 <div id="toasts" aria-live="assertive" aria-atomic="false"></div>
 <noscript><p style="padding:24px;font-family:sans-serif">ReviseAI needs JavaScript enabled to run.</p></noscript>
+<script src="/assets.js"></script>
+<script>
+  // Original logo as favicon (embedded; binary files can't go through the
+  // text-only GitHub push). favicon.svg stays as the pre-JS fallback.
+  try {
+    if (window.REVISEAI_ASSETS && REVISEAI_ASSETS.favicon) {
+      var f = document.getElementById('favicon');
+      f.type = 'image/webp'; f.href = REVISEAI_ASSETS.favicon;
+    }
+  } catch (e) {}
+</script>
 <script src="/app.js" defer></script>
 </body>
 </html>

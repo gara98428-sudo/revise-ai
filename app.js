@@ -8,15 +8,17 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /* ---------------- theme ---------------- */
-function theme() { return document.documentElement.dataset.theme || 'dark'; }
+function theme() { return document.documentElement.dataset.theme || 'light'; }
+const sunIcon = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+const moonIcon = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
 function toggleTheme() {
   const next = theme() === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = next;
-  try { localStorage.setItem('reviseai_theme', next); } catch (e) {}
-  document.querySelectorAll('[data-theme-btn]').forEach(b => { b.textContent = next === 'dark' ? '☀️' : '🌙'; });
+  try { localStorage.setItem('reviseai-theme', next); } catch (e) {}
+  document.querySelectorAll('[data-theme-btn]').forEach(b => { b.innerHTML = next === 'dark' ? sunIcon : moonIcon; });
 }
 const themeBtn = () =>
-  `<button class="icon-btn" data-theme-btn aria-label="Toggle theme" title="Toggle theme">${theme() === 'dark' ? '☀️' : '🌙'}</button>`;
+  `<button class="icon-btn" data-theme-btn aria-label="Toggle theme" title="Toggle theme">${theme() === 'dark' ? sunIcon : moonIcon}</button>`;
 
 /* ---------------- toasts ---------------- */
 function toast(msg, kind) {
@@ -27,70 +29,18 @@ function toast(msg, kind) {
   setTimeout(() => t.remove(), 4200);
 }
 
-/* ---------------- logo + mascot (recreated SVG) ---------------- */
-function logoSVG(size) {
-  const id = 'lg' + Math.random().toString(36).slice(2, 8);
-  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true">
-    <defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#38BDF8"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient></defs>
-    <path d="M32 16c-4-3.4-9.5-5-16-5v34c6.5 0 12 1.6 16 5 4-3.4 9.5-5 16-5V11c-6.5 0-12 1.6-16 5z" fill="url(#${id})"/>
-    <path d="M32 16v34" stroke="rgba(10,15,26,.55)" stroke-width="3" stroke-linecap="round"/>
-    <path d="M47 4l1.7 4.8L53.5 10.5l-4.8 1.7L47 17l-1.7-4.8L40.5 10.5l4.8-1.7z" fill="#FACC15"/>
-  </svg>`;
-}
-const logo = () => `<a class="logo" href="/" data-link>${logoSVG(38)}<span>Revise<span class="ai">AI</span></span></a>`;
-
-function mascotSVG() {
-  return `<svg viewBox="0 0 460 380" role="img" aria-label="ReviseAI green brain mascot wearing glasses, with books and stars">
-  <defs>
-    <radialGradient id="glow" cx="50%" cy="55%" r="55%">
-      <stop offset="0" stop-color="#2DD4BF" stop-opacity=".45"/><stop offset="1" stop-color="#2DD4BF" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="brain" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#4ADE80"/><stop offset="1" stop-color="#16A34A"/>
-    </linearGradient>
-  </defs>
-  <ellipse cx="230" cy="205" rx="215" ry="165" fill="url(#glow)"/>
-  <!-- floating books -->
-  <g transform="rotate(-14 62 120)"><rect x="34" y="92" width="56" height="70" rx="8" fill="#38BDF8"/><rect x="42" y="102" width="40" height="8" rx="4" fill="#E0F2FE"/><rect x="42" y="118" width="40" height="8" rx="4" fill="#E0F2FE" opacity=".7"/></g>
-  <g transform="rotate(13 398 110)"><rect x="370" y="80" width="56" height="70" rx="8" fill="#8B5CF6"/><rect x="378" y="90" width="40" height="8" rx="4" fill="#EDE9FE"/><rect x="378" y="106" width="40" height="8" rx="4" fill="#EDE9FE" opacity=".7"/></g>
-  <g transform="rotate(-8 84 286)"><rect x="58" y="262" width="52" height="62" rx="8" fill="#F59E0B"/><rect x="66" y="272" width="36" height="8" rx="4" fill="#FEF3C7"/></g>
-  <!-- stars / sparkles -->
-  <path d="M120 52l4 12 12 4-12 4-4 12-4-12-12-4 12-4z" fill="#FACC15"/>
-  <path d="M348 44l3.4 10 10 3.4-10 3.4-3.4 10-3.4-10-10-3.4 10-3.4z" fill="#FACC15"/>
-  <path d="M392 238l3 9 9 3-9 3-3 9-3-9-9-3 9-3z" fill="#FDE68A"/>
-  <circle cx="96" cy="196" r="5" fill="#7DD3FC"/><circle cx="366" cy="196" r="5" fill="#C4B5FD"/>
-  <!-- feet -->
-  <ellipse cx="182" cy="344" rx="34" ry="13" fill="#14532D"/><ellipse cx="282" cy="344" rx="34" ry="13" fill="#14532D"/>
-  <!-- brain body -->
-  <path d="M230 62c-14-16-44-18-60-2-24-6-48 12-48 36-20 8-28 34-16 52-14 18-8 46 12 58 2 26 28 44 54 38 12 18 44 20 58 4 14 16 46 14 58-4 26 6 52-12 54-38 20-12 26-40 12-58 12-18 4-44-16-52 0-24-24-42-48-36-16-16-46-14-60 2z" fill="url(#brain)"/>
-  <path d="M230 66v238" stroke="#15803D" stroke-width="5" stroke-linecap="round" opacity=".55"/>
-  <path d="M158 108c14-10 32-8 42 4M262 112c10-12 28-14 42-4M146 196c12 10 30 10 42 0M274 196c12 10 30 10 42 0" stroke="#15803D" stroke-width="5" fill="none" stroke-linecap="round" opacity=".5"/>
-  <!-- arms -->
-  <path d="M122 238c-26 6-40 24-38 44" stroke="#16A34A" stroke-width="20" fill="none" stroke-linecap="round"/>
-  <path d="M340 232c24-8 34-28 30-50" stroke="#16A34A" stroke-width="20" fill="none" stroke-linecap="round"/>
-  <!-- belly: orange brain -->
-  <ellipse cx="230" cy="272" rx="52" ry="42" fill="#BBF7D0"/>
-  <path d="M230 244c-7-8-22-8-29 1-11-2-21 7-19 17-8 6-7 18 3 23 2 11 15 17 26 12 6 7 20 7 26 0 11 5 24-1 26-12 10-5 11-17 3-23 2-10-8-19-19-17-7-9-22-9-29-1z" fill="#FB923C"/>
-  <path d="M230 246v48" stroke="#EA580C" stroke-width="3.5" stroke-linecap="round" opacity=".7"/>
-  <!-- lightning bolt badge -->
-  <path d="M316 262l-26 40h17l-9 30 30-42h-18l12-28z" fill="#FACC15" stroke="#EAB308" stroke-width="3" stroke-linejoin="round"/>
-  <!-- cheeks -->
-  <ellipse cx="158" cy="196" rx="17" ry="11" fill="#FDA4AF" opacity=".85"/>
-  <ellipse cx="304" cy="196" rx="17" ry="11" fill="#FDA4AF" opacity=".85"/>
-  <!-- eyes -->
-  <circle cx="192" cy="168" r="10" fill="#0F172A"/><circle cx="270" cy="168" r="10" fill="#0F172A"/>
-  <circle cx="195" cy="164" r="3.4" fill="#fff"/><circle cx="273" cy="164" r="3.4" fill="#fff"/>
-  <!-- glasses -->
-  <g fill="none" stroke="#0F172A" stroke-width="7">
-    <rect x="158" y="140" width="68" height="56" rx="20"/>
-    <rect x="236" y="140" width="68" height="56" rx="20"/>
-    <path d="M226 158h10M158 152l-26-12M304 152l26-12"/>
-  </g>
-  <!-- smile -->
-  <path d="M206 212c14 14 34 14 48 0" stroke="#0F172A" stroke-width="7" fill="none" stroke-linecap="round"/>
-</svg>`;
-}
+/* ---------------- logo + mascot (original artwork, embedded in assets.js) ---------------- */
+const ASSETS = window.REVISEAI_ASSETS || {};
+const icon = paths => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+const ICONS = {
+  sparkle: icon('<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
+  target: icon('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>'),
+  trophy: icon('<path d="M8 21h8M12 17v4M7 4h10v6a5 5 0 0 1-10 0z"/><path d="M7 6H4a2 2 0 0 0 2 4h1M17 6h3a2 2 0 0 1-2 4h-1"/>'),
+  brain: icon('<path d="M9.5 4A3.5 3.5 0 0 0 6 7.5c-1.7.6-2.5 2-2.5 3.5 0 .5.1 1 .4 1.4C3.4 13 3 14 3 15a3.5 3.5 0 0 0 3.5 3.5c.4 1.4 1.7 2.5 3.5 2.5V4z"/><path d="M14.5 4A3.5 3.5 0 0 1 18 7.5c1.7.6 2.5 2 2.5 3.5 0 .5-.1 1-.4 1.4.5.6.9 1.6.9 2.6a3.5 3.5 0 0 1-3.5 3.5c-.4 1.4-1.7 2.5-3.5 2.5V4z"/>'),
+  layers: icon('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>'),
+  book: icon('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a2 2 0 0 0-2-2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>')
+};
+const logo = () => `<a class="logo" href="/" data-link><img src="${ASSETS.logo}" alt=""><span>Revise<span class="ai">AI</span></span></a>`;
 
 /* ---------------- storage / demo accounts ---------------- */
 const store = {
@@ -167,10 +117,10 @@ function render() {
 function viewLanding() {
   const loggedIn = !!currentUser();
   const features = [
-    ['tile-green', '🎯', 'Exam Ready', 'A plan built around your exam date.'],
-    ['tile-sky', '🃏', 'AI Flashcards', 'Turn notes into decks instantly.'],
-    ['tile-violet', '📚', 'Learn', 'Spec-matched lessons for every subject.'],
-    ['tile-amber', '🤖', 'AI Tutor', 'Ask, get marked, improve.']
+    ['tile-green', ICONS.target, 'Exam Ready', 'A plan built around your exam date.'],
+    ['tile-sky', ICONS.layers, 'AI Flashcards', 'Turn notes into decks instantly.'],
+    ['tile-violet', ICONS.book, 'Learn', 'Spec-matched lessons for every subject.'],
+    ['tile-amber', ICONS.brain, 'AI Tutor', 'Ask, get marked, improve.']
   ];
   const free = [
     'Unlimited flashcards & decks', 'Unlimited AI quizzes', 'Full AI tutor',
@@ -184,16 +134,16 @@ function viewLanding() {
       <a class="btn btn-green btn-sm" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>${loggedIn ? 'Open dashboard' : 'Sign up free'}</a>
     </header>
     <section class="hero">
-      <span class="pill">Built for GCSE, A-Level, AS Level &amp; BTEC</span>
+      <span class="pill">${ICONS.sparkle}Built for GCSE, A-Level, AS Level &amp; BTEC</span>
       <h1>Plan smarter.<br><span class="green">Revise faster.</span><br>Achieve more.</h1>
       <p class="sub">ReviseAI is the all-in-one revision platform for GCSE, A-Level, AS Level and BTEC.
       Personalised plans, AI flashcards, mock quizzes, an AI tutor, and friendly competition.</p>
       <div class="hero-ctas">
-        <a class="btn btn-grad" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>Start free</a>
-        <a class="btn btn-ghost" href="${loggedIn ? '/app' : '#how'}">${loggedIn ? 'Open dashboard' : 'See how it works'}</a>
+        <a class="btn btn-grad" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>Start free →</a>
+        <a class="btn btn-ghost" href="${loggedIn ? '/app' : '/auth?mode=login'}" data-link>Open dashboard</a>
       </div>
-      <div class="ticks"><span>Personalised plans</span><span>Friend leaderboards</span><span>AI tutor &amp; marking</span></div>
-      <div class="mascot-zone">${mascotSVG()}</div>
+      <div class="ticks"><span><span class="tick-green">${ICONS.target}</span>Personalised plans</span><span><span class="tick-yellow">${ICONS.trophy}</span>Friend leaderboards</span><span><span class="tick-purple">${ICONS.brain}</span>AI tutor &amp; marking</span></div>
+      <div class="mascot-zone"><img src="${ASSETS.mascot}" alt="ReviseAI green brain mascot wearing glasses, with books and stars"></div>
     </section>
     <section class="block" id="how">
       <h2>Everything you need, in one place</h2>
@@ -205,15 +155,17 @@ function viewLanding() {
     <section class="block">
       <h2>Free for every student. Forever.</h2>
       <p class="lede">No plans, no paywalls, no upgrades. Every tool is unlocked from day one.</p>
-      <ul class="free-list">${free.map(f => `<li><span class="check">✓</span>${esc(f)}</li>`).join('')}</ul>
-      <p class="center"><a class="btn btn-grad" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>Start revising — it's free</a></p>
+      <div class="card free-card"><ul class="free-list">${free.map(f => `<li><span class="check">✓</span>${esc(f)}</li>`).join('')}</ul></div>
+      <p class="center free-cta"><a class="btn btn-grad" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>Start revising — it's free</a></p>
     </section>
-    <section class="block closing center">
-      <h2>Plan smarter. Revise faster. Achieve more.</h2>
-      <p>Join the students who plan, practise, and pass with ReviseAI.</p>
-      <a class="btn btn-grad" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>Get started — it's free</a>
+    <section class="block" style="padding-top:8px">
+      <div class="closing-card">
+        <h2>Plan smarter. Revise faster.<br>Achieve more.</h2>
+        <p>Join the students who plan, practise, and pass with ReviseAI.</p>
+        <a class="btn btn-yellow" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>Get started — it's free</a>
+      </div>
     </section>
-    <footer>© 2026 ReviseAI. Built for GCSE, A-Level, AS Level &amp; BTEC students.</footer>
+    <footer>© 2026 ReviseAI.<br>Built for GCSE, A-Level, AS Level &amp; BTEC students.</footer>
   </div>`;
 }
 
@@ -221,7 +173,7 @@ function viewLanding() {
 function viewAuth() {
   if (currentUser()) return go('/app');
   const params = new URLSearchParams(location.search);
-  let mode = params.get('mode') === 'login' ? 'login' : 'signup';
+  let mode = params.get('mode') === 'signup' ? 'signup' : 'login'; // plain /auth = login, like the original
   let email = '';
   function draw() {
     const signup = mode === 'signup';
@@ -229,11 +181,11 @@ function viewAuth() {
     <div class="auth-shell">
       <div class="auth-top"><a class="back" href="/" data-link>← Back</a><div class="spacer" style="flex:1"></div>${themeBtn()}</div>
       <main class="auth-main"><div class="card auth-card">
-        <p class="center">${logoSVG(54)}</p>
-        <h1>${signup ? 'Create your account' : 'Welcome back'}</h1>
-        <p class="sub">${signup ? 'Start revising free in seconds.' : 'Log in to keep your streak going.'}</p>
+        <p class="auth-logo"><img src="${ASSETS.logo}" alt="ReviseAI"></p>
+        <h1>${signup ? 'Start revising smarter' : 'Welcome back'}</h1>
+        <p class="sub">${signup ? 'Free forever · No card required · Set up in 30 seconds' : 'Pick up right where you left off.'}</p>
         <form id="auth-form" novalidate>
-          ${signup ? `<label for="f-name">Name</label><input id="f-name" name="name" type="text" autocomplete="name" required placeholder="Your name">` : ''}
+          ${signup ? `<label for="f-name">Your name</label><input id="f-name" name="name" type="text" autocomplete="name" required placeholder="Your name">` : ''}
           <label for="f-email">Email</label>
           <input id="f-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com" value="${esc(email)}">
           <label for="f-pass">Password</label>
@@ -243,7 +195,6 @@ function viewAuth() {
         </form>
         <p class="switch">${signup ? 'Already have an account?' : 'New to ReviseAI?'}
           <button type="button" id="switch">${signup ? 'Log in' : 'Sign up free'}</button></p>
-        <p class="demo-note">Demo build: accounts are stored only in this browser until Supabase auth is connected.</p>
       </div></main>
     </div>`;
     $('#switch').onclick = () => {

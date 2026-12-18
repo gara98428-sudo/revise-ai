@@ -1,4 +1,4 @@
-# ReviseAI — recreation v1
+# ReviseAI — recreation v2
 
 A clean recreation of **reviseaii.co.uk** (the owner's own Lovable site),
 built because the original Lovable account could not be accessed.
@@ -7,8 +7,9 @@ the same shape as `~/workspace/vert-lab-website`.
 
 Based on the live-site study of 18 Dec 2026
 (`~/workspace/goals/reviseai-transfer-from-lovable/hidden_files/live-site-study-2026-12-18.md`):
-landing page and auth match the studied original (copy, colours, chunky
-buttons, dark/light themes, recreated SVG logo + brain mascot).
+landing page and auth match the studied original (copy, extracted design
+tokens, Fredoka + Nunito, system-following theme, and the owner's original
+mascot/logo artwork).
 The logged-in app was never observed, so it is built from the landing
 page's claims with working local demo data.
 
@@ -16,13 +17,14 @@ page's claims with working local demo data.
 
 | File | What it is |
 |---|---|
-| `index.html` | Shell, meta/OG tags, fonts (Fredoka + Inter) |
+| `index.html` | Shell, meta/OG tags, fonts (Fredoka + Nunito) |
+| `assets.js` | Original mascot + logo as embedded WebP data URIs (~119 KB text). Binary PNGs cannot go through the text-only GitHub push, so they are embedded here instead of kept as files |
 | `styles.css` | Design tokens, dark/light themes, landing/auth/app styles |
 | `app.js` | Router, landing, auth, dashboard, planner, flashcards, Learn, tutor, quizzes, leaderboard |
-| `favicon.svg` | Recreated gradient book logo |
+| `favicon.svg` | Pre-JS favicon fallback; JS swaps in the embedded original logo |
 | `_redirects` | SPA fallback `/* /index.html 200` — fixes the original's Netlify 404 on `/auth` refresh |
 | `_headers` | Basic security headers |
-| `robots.txt`, `sitemap.xml` | SEO basics (the original had no sitemap/favicon) |
+| `robots.txt`, `sitemap.xml` | SEO basics |
 | `functions/api/tutor.js` | Cloudflare Pages Function stub for the real AI tutor |
 
 ## Run locally
