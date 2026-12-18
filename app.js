@@ -1,5 +1,5 @@
 'use strict';
-/* ReviseAI recreation v1 — plain SPA, localStorage demo data.
+/* ReviseAI recreation v3 — plain SPA, localStorage demo data.
    Real auth/data (Supabase) and the AI tutor key plug in later; see README. */
 
 const $ = (s, el) => (el || document).querySelector(s);
@@ -38,7 +38,12 @@ const ICONS = {
   trophy: icon('<path d="M8 21h8M12 17v4M7 4h10v6a5 5 0 0 1-10 0z"/><path d="M7 6H4a2 2 0 0 0 2 4h1M17 6h3a2 2 0 0 1-2 4h-1"/>'),
   brain: icon('<path d="M9.5 4A3.5 3.5 0 0 0 6 7.5c-1.7.6-2.5 2-2.5 3.5 0 .5.1 1 .4 1.4C3.4 13 3 14 3 15a3.5 3.5 0 0 0 3.5 3.5c.4 1.4 1.7 2.5 3.5 2.5V4z"/><path d="M14.5 4A3.5 3.5 0 0 1 18 7.5c1.7.6 2.5 2 2.5 3.5 0 .5-.1 1-.4 1.4.5.6.9 1.6.9 2.6a3.5 3.5 0 0 1-3.5 3.5c-.4 1.4-1.7 2.5-3.5 2.5V4z"/>'),
   layers: icon('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>'),
-  book: icon('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a2 2 0 0 0-2-2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>')
+  book: icon('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a2 2 0 0 0-2-2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>'),
+  openBook: icon('<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>'),
+  gradCap: icon('<path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12.5V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-3.5"/><path d="M22 10v6"/>'),
+  arrowRight: icon('<path d="M5 12h14M13 6l6 6-6 6"/>'),
+  arrowLeft: icon('<path d="M19 12H5M11 18l-6-6 6-6"/>'),
+  check: icon('<path d="M20 6L9 17l-5-5"/>')
 };
 const logo = () => `<a class="logo" href="/" data-link><img src="${ASSETS.logo}" alt=""><span>Revise<span class="ai">AI</span></span></a>`;
 
@@ -117,10 +122,10 @@ function render() {
 function viewLanding() {
   const loggedIn = !!currentUser();
   const features = [
-    ['tile-green', ICONS.target, 'Exam Ready', 'A plan built around your exam date.'],
-    ['tile-sky', ICONS.layers, 'AI Flashcards', 'Turn notes into decks instantly.'],
-    ['tile-violet', ICONS.book, 'Learn', 'Spec-matched lessons for every subject.'],
-    ['tile-amber', ICONS.brain, 'AI Tutor', 'Ask, get marked, improve.']
+    ['tile-primary', ICONS.target, 'Exam Ready', 'A plan built around your exam date.'],
+    ['tile-accent', ICONS.openBook, 'AI Flashcards', 'Turn notes into decks instantly.'],
+    ['tile-info', ICONS.gradCap, 'Learn', 'Spec-matched lessons for every subject.'],
+    ['tile-destructive', ICONS.brain, 'AI Tutor', 'Ask, get marked, improve.']
   ];
   const free = [
     'Unlimited flashcards & decks', 'Unlimited AI quizzes', 'Full AI tutor',
@@ -128,44 +133,52 @@ function viewLanding() {
     'Friends & leaderboards', 'Full GCSE, A-Level, AS Level & BTEC content',
     'Personalised weak-topic recommendations', 'Progress tracking with charts'
   ];
+  const signup = loggedIn ? '/app' : '/auth?mode=signup';
   app.innerHTML = `
   <div class="wrap">
-    <header class="nav">${logo()}<div class="spacer"></div>${themeBtn()}
-      <a class="btn btn-green btn-sm" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>${loggedIn ? 'Open dashboard' : 'Sign up free'}</a>
-    </header>
+    <header class="nav">${logo()}<div class="nav-right">${themeBtn()}
+      ${loggedIn
+        ? `<a class="btn btn-green" href="/app" data-link>Dashboard</a>`
+        : `<a class="btn btn-ghostnav nav-login" href="/auth?mode=login" data-link>Log in</a>
+           <a class="btn btn-green" href="/auth?mode=signup" data-link>Sign up free</a>`}
+    </div></header>
     <section class="hero">
-      <span class="pill">${ICONS.sparkle}Built for GCSE, A-Level, AS Level &amp; BTEC</span>
-      <h1>Plan smarter.<br><span class="green">Revise faster.</span><br>Achieve more.</h1>
-      <p class="sub">ReviseAI is the all-in-one revision platform for GCSE, A-Level, AS Level and BTEC.
-      Personalised plans, AI flashcards, mock quizzes, an AI tutor, and friendly competition.</p>
-      <div class="hero-ctas">
-        <a class="btn btn-grad" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>Start free →</a>
-        <a class="btn btn-ghost" href="${loggedIn ? '/app' : '/auth?mode=login'}" data-link>Open dashboard</a>
+      <div class="hero-left">
+        <span class="pill">${ICONS.sparkle}Built for GCSE, A-Level, AS Level &amp; BTEC</span>
+        <h1>Plan smarter. <span class="green">Revise faster.</span> Achieve more.</h1>
+        <p class="sub">ReviseAI is the all-in-one revision platform for GCSE, A-Level, AS Level and BTEC.
+        Personalised plans, AI flashcards, mock quizzes, an AI tutor, and friendly competition.</p>
+        <div class="hero-ctas">
+          <a class="btn btn-grad btn-xl" href="${signup}" data-link>Start free ${ICONS.arrowRight}</a>
+          <a class="btn btn-outline btn-xl" href="/app" data-link>Open dashboard</a>
+        </div>
+        <div class="ticks"><span><span class="tick-green">${ICONS.target}</span>Personalised plans</span><span><span class="tick-yellow">${ICONS.trophy}</span>Friend leaderboards</span><span><span class="tick-purple">${ICONS.brain}</span>AI tutor &amp; marking</span></div>
       </div>
-      <div class="ticks"><span><span class="tick-green">${ICONS.target}</span>Personalised plans</span><span><span class="tick-yellow">${ICONS.trophy}</span>Friend leaderboards</span><span><span class="tick-purple">${ICONS.brain}</span>AI tutor &amp; marking</span></div>
       <div class="mascot-zone"><img src="${ASSETS.mascot}" alt="ReviseAI green brain mascot wearing glasses, with books and stars"></div>
     </section>
     <section class="block" id="how">
-      <h2>Everything you need, in one place</h2>
+      <h2>Everything you need, in <span class="green">one place</span></h2>
       <p class="lede">Four core tools. No setup. Start in seconds.</p>
       <div class="grid4">
         ${features.map(f => `<article class="card feature"><div class="tile ${f[0]}">${f[1]}</div><h3>${f[2]}</h3><p>${f[3]}</p></article>`).join('')}
       </div>
     </section>
     <section class="block">
-      <h2>Free for every student. Forever.</h2>
+      <h2>Free for <span class="green">every student.</span> Forever.</h2>
       <p class="lede">No plans, no paywalls, no upgrades. Every tool is unlocked from day one.</p>
-      <div class="card free-card"><ul class="free-list">${free.map(f => `<li><span class="check">✓</span>${esc(f)}</li>`).join('')}</ul></div>
-      <p class="center free-cta"><a class="btn btn-grad" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>Start revising — it's free</a></p>
-    </section>
-    <section class="block" style="padding-top:8px">
-      <div class="closing-card">
-        <h2>Plan smarter. Revise faster.<br>Achieve more.</h2>
-        <p>Join the students who plan, practise, and pass with ReviseAI.</p>
-        <a class="btn btn-yellow" href="${loggedIn ? '/app' : '/auth?mode=signup'}" data-link>Get started — it's free</a>
+      <div class="card free-card">
+        <ul class="free-list">${free.map(f => `<li><span class="check">${ICONS.check}</span>${esc(f)}</li>`).join('')}</ul>
+        <div class="free-cta"><a class="btn btn-grad btn-lg" href="${signup}" data-link>Start revising — it's free</a></div>
       </div>
     </section>
-    <footer>© 2026 ReviseAI.<br>Built for GCSE, A-Level, AS Level &amp; BTEC students.</footer>
+    <section class="block closing">
+      <div class="closing-card">
+        <h2>Plan smarter. Revise faster. Achieve more.</h2>
+        <p>Join the students who plan, practise, and pass with ReviseAI.</p>
+        <a class="btn btn-yellow btn-xl" href="${signup}" data-link>Get started — it's free</a>
+      </div>
+    </section>
+    <footer>ReviseAI — Plan smarter. Revise faster. Achieve more. © 2026</footer>
   </div>`;
 }
 
@@ -178,22 +191,25 @@ function viewAuth() {
   function draw() {
     const signup = mode === 'signup';
     app.innerHTML = `
-    <div class="auth-shell">
-      <div class="auth-top"><a class="back" href="/" data-link>← Back</a><div class="spacer" style="flex:1"></div>${themeBtn()}</div>
-      <main class="auth-main"><div class="card auth-card">
-        <p class="auth-logo"><img src="${ASSETS.logo}" alt="ReviseAI"></p>
-        <h1>${signup ? 'Start revising smarter' : 'Welcome back'}</h1>
-        <p class="sub">${signup ? 'Free forever · No card required · Set up in 30 seconds' : 'Pick up right where you left off.'}</p>
-        <form id="auth-form" novalidate>
-          ${signup ? `<label for="f-name">Your name</label><input id="f-name" name="name" type="text" autocomplete="name" required placeholder="Your name">` : ''}
-          <label for="f-email">Email</label>
-          <input id="f-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com" value="${esc(email)}">
-          <label for="f-pass">Password</label>
+    <div class="auth-shell"><div class="wrap">
+      <div class="auth-top"><a class="back" href="/" data-link>${ICONS.arrowLeft} Back home</a>${themeBtn()}</div>
+    </div>
+      <main class="auth-main"><div class="auth-inner">
+        <div class="auth-head">
+          <img src="${ASSETS.logo}" alt="ReviseAI">
+          <h1>${signup ? 'Join ReviseAI' : 'Welcome back'}</h1>
+          <p>${signup ? 'Plan smarter. Revise faster. Achieve more.' : 'Pick up where you left off 🔥'}</p>
+        </div>
+        <form class="auth-form" id="auth-form" novalidate>
+          ${signup ? `<div class="field"><label for="f-name">What's your name?</label><input id="f-name" name="name" type="text" autocomplete="name" required maxlength="50" placeholder="Alex"></div>` : ''}
+          <div class="field"><label for="f-email">Email</label>
+          <input id="f-email" name="email" type="email" autocomplete="email" required placeholder="you@school.com" value="${esc(email)}"></div>
+          <div class="field"><label for="f-pass">Password</label>
           <input id="f-pass" name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required minlength="6" placeholder="••••••••">
-          ${signup ? '' : '<button type="button" class="forgot" id="forgot">Forgot password?</button>'}
-          <button class="btn btn-grad btn-block ${signup ? 'mt' : ''}" type="submit">${signup ? 'Create account' : 'Log in'}</button>
+          ${signup ? '' : '<button type="button" class="forgot" id="forgot">Forgot password?</button>'}</div>
+          <button class="btn btn-green btn-lg btn-block" type="submit">${signup ? 'Create my account' : 'Log in'}</button>
         </form>
-        <p class="switch">${signup ? 'Already have an account?' : 'New to ReviseAI?'}
+        <p class="switch">${signup ? 'Already a member? ' : 'New here? '}
           <button type="button" id="switch">${signup ? 'Log in' : 'Sign up free'}</button></p>
       </div></main>
     </div>`;
@@ -217,9 +233,12 @@ function viewAuth() {
       const em = $('#f-email').value.trim().toLowerCase();
       const pass = $('#f-pass').value;
       const all = users();
+      const btn = form.querySelector('button[type="submit"]');
+      email = em;
+      btn.disabled = true; btn.textContent = 'Loading...';
       if (signup) {
         const name = $('#f-name').value.trim();
-        if (all[em]) { toast('An account with that email already exists. Log in instead.', 'error'); return; }
+        if (all[em]) { toast('An account with that email already exists. Log in instead.', 'error'); draw(); return; }
         all[em] = { name, email: em, passHash: demoHash(em + ':' + pass), created: Date.now() };
         store.set('reviseai_users', all);
         store.set('reviseai_data_' + em, seedData(name));
@@ -228,8 +247,8 @@ function viewAuth() {
         go('/app');
       } else {
         const u = all[em];
-        if (!u) { toast('No account found for that email. Sign up free to get started.', 'error'); return; }
-        if (u.passHash !== demoHash(em + ':' + pass)) { toast('Incorrect password. Try again or use Forgot password.', 'error'); return; }
+        if (!u) { toast('No account found for that email. Sign up free to get started.', 'error'); draw(); return; }
+        if (u.passHash !== demoHash(em + ':' + pass)) { toast('Incorrect password. Try again or use Forgot password.', 'error'); draw(); return; }
         store.set('reviseai_session', { email: em });
         toast('Welcome back, ' + u.name.split(' ')[0] + '! 🔥', 'success');
         go('/app');

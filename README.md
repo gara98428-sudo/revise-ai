@@ -1,4 +1,4 @@
-# ReviseAI — recreation v2
+# ReviseAI — recreation v3
 
 A clean recreation of **reviseaii.co.uk** (the owner's own Lovable site),
 built because the original Lovable account could not be accessed.
@@ -9,7 +9,9 @@ Based on the live-site study of 18 Dec 2026
 (`~/workspace/goals/reviseai-transfer-from-lovable/hidden_files/live-site-study-2026-12-18.md`):
 landing page and auth match the studied original (copy, extracted design
 tokens, Fredoka + Nunito, system-following theme, and the owner's original
-mascot/logo artwork).
+mascot/logo artwork). v3 translates the original's exact Tailwind classes
+(container 1400px/24px padding, button variants/sizes, hero/auth spacing,
+feature icon colours, pill, closing card, footer) rather than approximating.
 The logged-in app was never observed, so it is built from the landing
 page's claims with working local demo data.
 
@@ -91,8 +93,7 @@ call costs money.
 
 ## Next steps
 
-1. Approve v1 look/feel against the live site (desktop layout was
-   unverified in the study — this build centres content at 1120px).
+1. Approve v3 look/feel against the live site at mobile and desktop widths.
 2. Create the GitHub repo + Cloudflare Pages staging deploy.
 3. Supabase project: auth + data tables; swap the localStorage layer
    in `app.js` (`users()`, `data()`, `saveData()`) for Supabase calls.
