@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""Build slim student-facing JSON for the ReviseAI site from the content library.
+
+Reads  ~/workspace/reviseai-content-library/  (override with $REVISEAI_CONTENT_LIBRARY
+or argv[1]) and writes, relative to this repo:
+  data/catalog.json                      every course (incl. not-offered, flagged)
+  data/<level>/<slug>.json               one slim core per subject (shipped once)
+  data/overlays/<level>/<board>/<slug>.json   slim board overlay per offered course
+
+Schemas in the library are heterogeneous (flashcards/questions top-level and/or
+nested in units/topics/content_areas, duplicated). This normaliser walks each
+knowledge-base.json, dedupes by front/stem, and emits one shape. gaps[] and
+other internal fields are omitted from student-facing data. Spec codes are
+copied from the library only — never invented (null when absent).
+"""
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+LIB = Path(sys.argv[1] if len(sys.argv) > 1 else
+           os.environ.get("REVISEAI_CONTENT_LIBRARY", REPO.parent / "reviseai-content-library"))
+DATA = REPO / "data"
+
+BOARDS = [("aqa", "AQA"), ("pearson-edexcel", "Pearson Edexcel"),
+          ("ocr", "OCR"), ("wjec-eduqas", "WJEC Eduqas")]
+LEVELS = [("GCSE", "gcse"), ("A-Level", "a-level")]
+
+
+def load(p):
+    try:
+        return json.loads(Path(p).read_text())
+    except Exception:
+        return None
+
+
+def text(v, cap=4000):
+    """Flatten str/list/dict into readable text."""
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v.strip()[:cap]
+    if isinstance(v, (int, float, bool)):
+        return str(v)
+    if isinstance(v, list):
+        return "\n".join(t for t in (text(x, cap) for x in v) if t)[:cap]
+    if isinstance(v, dict):
+        parts = []
+        for k, x in v.items():
+            t = text(x, cap)
+            if t:
+                parts.append(f"{k}: {t}" if not isinstance(x, (dict, list)) else t)
+        return "\n".join(parts)[:cap]
+    return str(v)[:cap]
+
+
+def text_list(v, cap=1200):
+    if isinstance(v, list):
+        return [t for t in (text(x, cap) for x in v) if t]
+    t = text(v, cap)
+    return [t] if t else []
+
+
+def walk(o):
+    if isinstance(o, dict):
+        yield o
+        for v in o.values():
+            yield from walk(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from walk(v)
+
+
+def norm_key(s):
+    return re.sub(r"\W+", " ", str(s).lower()).strip()
+
+
+def collect_cards(doc):
+    seen, out = set(), []
+    for o in walk(doc):
+        front, back = o.get("front"), o.get("back")
+        if isinstance(front, str) and isinstance(back, str) and front.strip() and back.strip():
+            k = norm_key(front)
+            if k in seen:
+                continue
+            seen.add(k)
+            topic = o.get("topic") or o.get("subtopic") or o.get("content_area") or o.get("unit") or ""
+            out.append({"front": front.strip(), "back": back.strip(), "topic": text(topic, 120)})
+    return out
+
+
+def collect_questions(doc):
+    seen, out = set(), []
+    for o in walk(doc):
+        stem = o.get("stem") or o.get("prompt") or o.get("question")
+        if isinstance(stem, str) and stem.strip() and "marking_points" in o:
+            k = norm_key(stem)
+            if k in seen:
+                continue
+            seen.add(k)
+            topic = o.get("topic") or o.get("subtopic") or o.get("content_area") or o.get("unit") or ""
+            out.append({
+                "stem": stem.strip(),
+                "type": text(o.get("type"), 60),
+                "marks": o.get("marks") if isinstance(o.get("marks"), (int, float)) else None,
+                "markingPoints": text_list(o.get("marking_points")),
+                "modelAnswer": text(o.get("model_answer_outline") or o.get("model_answer")),
+                "topic": text(topic, 120),
+            })
+    return out
+
+
+def slim_subtopic(o):
+    return {
+        "title": text(o.get("title"), 200),
+        "notes": text(o.get("detailed_notes") or o.get("teaching_notes") or o.get("notes")),
+        "keyPoints": text_list(o.get("key_points")),
+        "examples": text_list(o.get("examples")),
+        "examTips": text_list(o.get("exam_tips")),
+        "misconceptions": text_list(o.get("common_misconceptions") or o.get("misconceptions")),
+    }
+
+
+def collect_topics(doc):
+    """Topics with subtopics, merging units/topics/content_areas, deduped."""
+    topics, order = {}, []
+
+    def add(title, subtopics):
+        title = text(title, 200)
+        if not title:
+            return
+        if title not in topics:
+            topics[title] = {}
+            order.append(title)
+        for s in subtopics or []:
+            if isinstance(s, dict) and (s.get("detailed_notes") or s.get("teaching_notes") or s.get("key_points")):
+                slim = slim_subtopic(s)
+                if slim["title"] and norm_key(slim["title"]) not in topics[title]:
+                    topics[title][norm_key(slim["title"])] = slim
+
+    for unit in doc.get("units") or []:  # BTEC
+        if not isinstance(unit, dict):
+            continue
+        num = unit.get("number")
+        title = (f"Unit {num}: {unit.get('title')}" if num is not None else unit.get("title"))
+        subs = []
+        for key in ("content_areas", "topics"):
+            for area in unit.get(key) or []:
+                if isinstance(area, dict):
+                    subs += area.get("subtopics") or []
+        add(title, subs)
+    for key in ("content_areas", "topics"):
+        for area in doc.get(key) or []:
+            if not isinstance(area, dict):
+                continue
+            if area.get("subtopics"):
+                add(area.get("title"), area.get("subtopics"))
+            if area.get("detailed_notes") or area.get("teaching_notes"):
+                add("Course topics", [area])  # topic itself carries the notes
+            for inner in area.get("content_areas") or []:  # nested one level
+                if isinstance(inner, dict):
+                    if inner.get("subtopics"):
+                        add(area.get("title"), inner.get("subtopics"))
+                    if inner.get("detailed_notes") or inner.get("teaching_notes"):
+                        add(area.get("title"), [inner])
+    for s in doc.get("set_text_summaries") or []:
+        if isinstance(s, dict) and s.get("title"):
+            add("Set texts", [{
+                "title": s["title"],
+                "detailed_notes": s.get("summary_own_words") or s.get("summary"),
+                "key_points": [x for x in (s.get("author"), s.get("category")) if x],
+            }])
+    # Fallback: any notes-bearing dict not captured above still ships.
+    captured = {norm_key(s["title"]) for t in topics.values() for s in t.values()}
+    orphans = [o for o in walk(doc)
+               if isinstance(o, dict) and o.get("title")
+               and (o.get("detailed_notes") or o.get("teaching_notes"))
+               and norm_key(o["title"]) not in captured]
+    if orphans:
+        add("Subject notes", orphans)
+    return [{"title": t, "subtopics": list(topics[t].values())}
+            for t in order if topics[t]]
+
+
+def slim_core(doc, level, slug):
+    glossary = []
+    for g in doc.get("glossary") or []:
+        if isinstance(g, dict) and g.get("term"):
+            glossary.append({"term": text(g["term"], 160),
+                             "definition": text(g.get("definition")),
+                             "example": text(g.get("example"))})
+    formulas = []
+    for f in doc.get("formulas_and_procedures") or []:
+        if isinstance(f, dict):
+            formulas.append({"name": text(f.get("name"), 200),
+                             "formula": text(f.get("formula_or_steps") or f.get("formula")),
+                             "when": text(f.get("when_to_use")),
+                             "example": text(f.get("worked_example"))})
+    practicals = []
+    for p in doc.get("required_practicals") or doc.get("required_practicals_core") or []:
+        if isinstance(p, dict):
+            practicals.append({"name": text(p.get("name") or p.get("title"), 200),
+                               "detail": text({k: v for k, v in p.items()
+                                               if k not in ("name", "title")}, 2000)})
+        elif isinstance(p, str):
+            practicals.append({"name": p, "detail": ""})
+    topics = collect_topics(doc)
+    return {
+        "subject": text(doc.get("subject"), 120) or slug.replace("-", " ").title(),
+        "level": level,
+        "slug": slug,
+        "overview": text(doc.get("overview"), 2000),
+        "topics": topics,
+        "glossary": glossary,
+        "flashcards": collect_cards(doc),
+        "questions": collect_questions(doc),
+        "formulas": formulas,
+        "practicals": practicals,
+        "aiRules": text_list(doc.get("ai_generation_rules")),
+    }
+
+
+OVERLAY_KEEP = re.compile(
+    r"spec|qualification|paper|assessment|component|duration|marks|weight|tier|"
+    r"difference|exam|technique|official|link|route|option|set_|practical|"
+    r"command|structure|note|warning|availability|status|board|suite|size|"
+    r"nea|coursework|entry|topic_mapping|coverage", re.I)
+OVERLAY_DROP = re.compile(r"gap|evidence|textbook|source|checked|historical", re.I)
+
+
+def slim_overlay(overlay, subject_json):
+    out = {}
+    if isinstance(overlay, dict):
+        for k, v in overlay.items():
+            if OVERLAY_DROP.search(k) or not OVERLAY_KEEP.search(k):
+                continue
+            if isinstance(v, list):
+                vals = [text(x, 500) for x in v[:20]]
+                vals = [x for x in vals if x]
+                if vals:
+                    out[k] = vals
+            elif isinstance(v, dict):
+                t = text(v, 1500)
+                if t:
+                    out[k] = t
+            elif v not in (None, ""):
+                out[k] = text(v, 800)
+    sj = subject_json or {}
+    for src, dst in (("official_subject_page", "official_subject_page"),
+                     ("official_qualification_page", "official_subject_page"),
+                     ("official_past_papers", "official_past_papers"),
+                     ("past_papers_url", "official_past_papers")):
+        if sj.get(src) and dst not in out:
+            out[dst] = sj[src]
+    return out
+
+
+def spec_code(overlay, subject_json):
+    for src in (overlay or {}, subject_json or {}):
+        for k in ("spec_code", "specification_code", "code"):
+            v = src.get(k)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+            if isinstance(v, list) and v:
+                return ", ".join(str(x) for x in v)
+    return None
+
+
+def not_offered(overlay, subject_json):
+    for src in (subject_json or {}, overlay or {}):
+        for k in ("status", "availability"):
+            v = str(src.get(k) or "").lower()
+            if "not-offered" in v or "not_offered" in v or "not offered" in v or "not currently offered" in v:
+                return True
+        if src.get("offered") is False:
+            return True
+    return False
+
+
+def write(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(obj, separators=(",", ":"), ensure_ascii=False))
+
+
+def counts(core):
+    return {"flashcards": len(core["flashcards"]), "questions": len(core["questions"]),
+            "glossary": len(core["glossary"]),
+            "subtopics": sum(len(t["subtopics"]) for t in core["topics"])}
+
+
+def main():
+    if not LIB.exists():
+        sys.exit(f"Content library not found: {LIB}")
+    catalog = []
+
+    # --- GCSE / A-Level cores (shipped once) + board courses ---
+    for level, level_slug in LEVELS:
+        core_root = LIB / "_core" / level
+        for slug_dir in sorted(p for p in core_root.iterdir() if p.is_dir()):
+            slug = slug_dir.name
+            doc = load(slug_dir / "backend" / "knowledge-base.json")
+            if not doc:
+                print(f"WARN no core KB: {level}/{slug}")
+                continue
+            core = slim_core(doc, level, slug)
+            data_path = f"data/{level_slug}/{slug}.json"
+            write(REPO / data_path, core)
+            for board, board_label in BOARDS:
+                folder = LIB / level / board / slug
+                sj = load(folder / "subject.json") or {}
+                board_doc = load(folder / "backend" / "knowledge-base.json") or {}
+                overlay = board_doc.get("board_overlay") if isinstance(board_doc, dict) else None
+                offered = not not_offered(overlay, sj)
+                overlay_path = None
+                if offered:
+                    overlay_path = f"data/overlays/{level_slug}/{board}/{slug}.json"
+                    write(REPO / overlay_path, {
+                        "level": level, "board": board, "boardLabel": board_label,
+                        "subject": core["subject"], "slug": slug,
+                        "specCode": spec_code(overlay, sj),
+                        "overlay": slim_overlay(overlay, sj),
+                    })
+                catalog.append({
+                    "level": level, "board": board, "boardLabel": board_label,
+                    "subject": core["subject"], "slug": slug,
+                    "specCode": spec_code(overlay, sj) if offered else None,
+                    "offered": offered, "counts": counts(core),
+                    "dataPath": data_path, "overlayPath": overlay_path,
+                })
+
+    # --- BTEC (Pearson) ---
+    btec_root = LIB / "BTEC" / "pearson-btec"
+    for slug_dir in sorted(p for p in btec_root.iterdir() if p.is_dir()):
+        slug = slug_dir.name
+        doc = load(slug_dir / "backend" / "knowledge-base.json")
+        if not doc:
+            continue  # replaced/duplicate folders have no backend; not courses
+        sj = load(slug_dir / "subject.json") or {}
+        core = slim_core(doc, "BTEC", slug)
+        data_path = f"data/btec/{slug}.json"
+        write(REPO / data_path, core)
+        overlay_path = f"data/overlays/btec/pearson-btec/{slug}.json"
+        write(REPO / overlay_path, {
+            "level": "BTEC", "board": "pearson-btec", "boardLabel": "Pearson BTEC",
+            "subject": core["subject"], "slug": slug, "specCode": None,
+            "overlay": slim_overlay({
+                "suite": doc.get("suite"), "assessment_overview": doc.get("assessment_overview"),
+                "sizes": doc.get("sizes"),
+            }, sj),
+        })
+        catalog.append({
+            "level": "BTEC", "board": "pearson-btec", "boardLabel": "Pearson BTEC",
+            "subject": core["subject"], "slug": slug, "specCode": None,
+            "offered": True, "counts": counts(core),
+            "dataPath": data_path, "overlayPath": overlay_path,
+        })
+
+    catalog.sort(key=lambda c: (c["level"], c["board"], c["subject"]))
+    write(DATA / "catalog.json", {"courses": catalog})
+
+    for level in ("GCSE", "A-Level", "BTEC"):
+        live = [c for c in catalog if c["level"] == level and c["offered"]]
+        dead = [c for c in catalog if c["level"] == level and not c["offered"]]
+        subjects = len({c["slug"] for c in catalog if c["level"] == level})
+        print(f"{level}: {subjects} subjects, {len(live)} live courses, {len(dead)} not-offered")
+    total = sum(p.stat().st_size for p in DATA.rglob("*.json"))
+    largest = max(DATA.rglob("*.json"), key=lambda p: p.stat().st_size)
+    print(f"data/ total {total/1e6:.1f} MB, largest {largest.relative_to(REPO)} "
+          f"{largest.stat().st_size/1e3:.0f} KB, {len(list(DATA.rglob('*.json')))} files")
+
+
+if __name__ == "__main__":
+    main()

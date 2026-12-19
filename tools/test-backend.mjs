@@ -1,0 +1,175 @@
+// Mock tests for backend.js + functions/api/{config,tutor}.js
+// Run: node tools/test-backend.mjs   (no network, no real keys)
+import assert from 'node:assert';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
+/* --- browser globals backend.js expects --- */
+const store = new Map();
+globalThis.localStorage = {
+  getItem: k => (store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => store.set(k, String(v)),
+  removeItem: k => store.delete(k)
+};
+globalThis.location = { origin: 'https://revise-ai-4sc.pages.dev' };
+let fetchImpl = async () => { throw new Error('no fetch mock set'); };
+globalThis.fetch = (...a) => fetchImpl(...a);
+const calls = [];
+const mockFetch = handler => async (url, opts = {}) => {
+  calls.push({ url, opts });
+  const { status = 200, body = {} } = handler(url, opts) || {};
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+};
+
+const Backend = require('../backend.js');
+const { onRequestGet } = await import('../functions/api/config.js');
+const tutor = await import('../functions/api/tutor.js');
+
+let passed = 0;
+const ok = (name, fn) => Promise.resolve().then(fn).then(() => { passed++; console.log('ok -', name); });
+
+/* --- /api/config --- */
+await ok('config: no env -> nulls + aiConfigured false', async () => {
+  const r = onRequestGet({ env: {} });
+  assert.deepEqual(await r.json(), { supabaseUrl: null, supabaseAnonKey: null, aiConfigured: false });
+});
+await ok('config: valid env -> public values, AI key never returned', async () => {
+  const r = onRequestGet({ env: {
+    SUPABASE_URL: 'https://abcd1234.supabase.co/', SUPABASE_ANON_KEY: 'anon-key-1234567890abcd',
+    AI_API_KEY: 'SECRET-DO-NOT-LEAK' } });
+  const j = await r.json();
+  assert.equal(j.supabaseUrl, 'https://abcd1234.supabase.co');
+  assert.equal(j.aiConfigured, true);
+  assert.ok(!JSON.stringify(j).includes('SECRET'));
+});
+await ok('config: junk URL rejected', async () => {
+  const r = onRequestGet({ env: { SUPABASE_URL: 'https://evil.example.com', SUPABASE_ANON_KEY: 'x'.repeat(30) } });
+  assert.equal((await r.json()).supabaseUrl, null);
+});
+
+/* --- config fallback (demo mode) --- */
+await ok('init: /api/config unreachable -> disabled, no throw', async () => {
+  fetchImpl = async () => { throw new Error('offline'); };
+  assert.equal(await Backend.init(), false);
+  assert.equal(Backend.enabled(), false);
+});
+await ok('init: config nulls -> disabled (demo fallback)', async () => {
+  fetchImpl = mockFetch(() => ({ body: { supabaseUrl: null, supabaseAnonKey: null, aiConfigured: false } }));
+  assert.equal(await Backend.init(), false);
+  assert.equal(Backend.enabled(), false);
+});
+
+/* --- auth request shaping --- */
+const SB = 'https://abcd1234.supabase.co';
+Backend._test.setConfig({ supabaseUrl: SB, supabaseAnonKey: 'anon-key', aiConfigured: false });
+await ok('signUp: posts name in user_metadata, session saved + mirrored', async () => {
+  calls.length = 0;
+  fetchImpl = mockFetch(() => ({ body: {
+    access_token: 'at1', refresh_token: 'rt1', expires_in: 3600,
+    user: { id: 'u1', email: 'a@school.com', user_metadata: { name: 'Alex Smith' } } } }));
+  const res = await Backend.signUp('Alex Smith', 'a@school.com', 'hunter22');
+  assert.equal(res.needsConfirmation, false);
+  assert.ok(calls[0].url.startsWith(SB + '/auth/v1/signup?redirect_to='));
+  assert.equal(calls[0].opts.headers.apikey, 'anon-key');
+  assert.deepEqual(JSON.parse(calls[0].opts.body).data, { name: 'Alex Smith', full_name: 'Alex Smith' });
+  assert.equal(JSON.parse(store.get('reviseai_session')).email, 'a@school.com');
+  assert.equal(JSON.parse(store.get('reviseai_users'))['a@school.com'].name, 'Alex Smith');
+});
+await ok('signUp: no session -> needsConfirmation (email confirm on)', async () => {
+  fetchImpl = mockFetch(() => ({ body: { id: 'u2', email: 'b@school.com', identities: [] } }));
+  const res = await Backend.signUp('Bea', 'b@school.com', 'hunter22');
+  assert.equal(res.needsConfirmation, true);
+});
+await ok('signIn: password grant; bad creds throw provider message', async () => {
+  fetchImpl = mockFetch(() => ({ status: 400, body: { msg: 'Invalid login credentials' } }));
+  await assert.rejects(() => Backend.signIn('a@school.com', 'wrong'), /Invalid login credentials/);
+  fetchImpl = mockFetch((url) => {
+    assert.ok(url.includes('/auth/v1/token?grant_type=password'));
+    return { body: { access_token: 'at2', refresh_token: 'rt2', expires_in: 3600,
+      user: { id: 'u1', email: 'a@school.com', user_metadata: { name: 'Alex Smith' } } } };
+  });
+  await Backend.signIn('a@school.com', 'hunter22');
+  assert.equal(Backend.user().id, 'u1');
+});
+await ok('recover: posts email with redirect', async () => {
+  calls.length = 0;
+  fetchImpl = mockFetch(() => ({ body: {} }));
+  await Backend.recover('a@school.com');
+  assert.ok(calls[0].url.startsWith(SB + '/auth/v1/recover?redirect_to='));
+  assert.deepEqual(JSON.parse(calls[0].opts.body), { email: 'a@school.com' });
+});
+
+/* --- data sync shaping --- */
+await ok('pushState: upserts profile + user_state with JWT', async () => {
+  calls.length = 0;
+  fetchImpl = mockFetch(() => ({ status: 201, body: {} }));
+  const done = await Backend.pushState({ xp: 250, streak: 3, course: { level: 'GCSE' }, decks: [] }, 'Alex Smith');
+  assert.equal(done, true);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].url.includes('/rest/v1/profiles?on_conflict=id'));
+  assert.ok(calls[1].url.includes('/rest/v1/user_state?on_conflict=user_id'));
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer at2');
+  assert.equal(JSON.parse(calls[0].opts.body).xp, 250);
+  assert.equal(JSON.parse(calls[1].opts.body).state.xp, 250);
+});
+await ok('loadRemoteState + leaderboard parse rows', async () => {
+  fetchImpl = mockFetch(url => url.includes('leaderboard')
+    ? { body: [{ id: 'u1', display_name: 'Alex Smith', xp: 250 }] }
+    : url.includes('profiles')
+      ? { body: [{ id: 'u1', display_name: 'Alex Smith', xp: 250, streak: 3 }] }
+      : { body: [{ state: { xp: 250, decks: [] } }] });
+  const remote = await Backend.loadRemoteState();
+  assert.equal(remote.state.xp, 250);
+  assert.equal((await Backend.leaderboard())[0].display_name, 'Alex Smith');
+});
+await ok('signOut: calls logout, clears local session', async () => {
+  fetchImpl = mockFetch(() => ({ body: {} }));
+  await Backend.signOut();
+  assert.equal(Backend.user(), null);
+  assert.equal(store.has('reviseai_session'), false);
+});
+
+/* --- tutor validation / parsing / fallback --- */
+await ok('tutor validateBody: modes, limits, snippet caps', () => {
+  assert.equal(tutor.validateBody({ message: 'hi' }).mode, 'ask');
+  assert.ok(tutor.validateBody({ mode: 'ask', message: 'x'.repeat(4001) }).error);
+  assert.ok(!tutor.validateBody({ mode: 'flashcards', message: 'x'.repeat(15000) }).error);
+  const v = tutor.validateBody({ mode: 'ask', message: 'q',
+    context: { course: 'GCSE Biology', snippets: Array(9).fill('s'.repeat(2000)) } });
+  assert.equal(v.snippets.length, 5);
+  assert.equal(v.snippets[0].length, 1200);
+});
+await ok('tutor parseCards: fenced JSON, aliases, junk rejected', () => {
+  assert.deepEqual(tutor.parseCards('```json\n[{"q":"Q1","a":"A1"}]\n```'), [{ q: 'Q1', a: 'A1' }]);
+  assert.deepEqual(tutor.parseCards('[{"question":"Q","answer":"A"}]'), [{ q: 'Q', a: 'A' }]);
+  assert.equal(tutor.parseCards('no cards here'), null);
+});
+const tutorReq = body => new Request('https://x/api/tutor', {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+await ok('tutor: no AI key -> 501 fallback preserved', async () => {
+  const r = await tutor.onRequestPost({ request: tutorReq({ mode: 'ask', message: 'hi' }), env: {} });
+  assert.equal(r.status, 501);
+});
+await ok('tutor: flashcards mode returns parsed cards (mock provider)', async () => {
+  fetchImpl = mockFetch((url, opts) => {
+    const sent = JSON.parse(opts.body);
+    assert.ok(sent.messages[0].content.includes('JSON array'));
+    assert.ok(sent.messages[0].content.includes('GCSE Biology'));
+    return { body: { choices: [{ message: { content: '[{"q":"Q1","a":"A1"},{"q":"Q2","a":"A2"}]' } }] } };
+  });
+  globalThis.fetch = fetchImpl;
+  const r = await tutor.onRequestPost({
+    request: tutorReq({ mode: 'flashcards', message: 'notes', context: { course: 'GCSE Biology' } }),
+    env: { AI_API_KEY: 'test-key' } });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).cards.length, 2);
+});
+await ok('tutor: provider error mapped, body not leaked', async () => {
+  globalThis.fetch = mockFetch(() => ({ status: 500, body: { error: 'SECRET-DETAIL' } }));
+  const r = await tutor.onRequestPost({
+    request: tutorReq({ mode: 'ask', message: 'hi' }), env: { AI_API_KEY: 'test-key' } });
+  assert.equal(r.status, 502);
+  assert.ok(!(await r.text()).includes('SECRET-DETAIL'));
+});
+
+console.log('\n' + passed + ' tests passed');
