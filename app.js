@@ -1,6 +1,8 @@
 'use strict';
-/* ReviseAI recreation v3 — plain SPA, localStorage demo data.
-   Real auth/data (Supabase) and the AI tutor key plug in later; see README. */
+/* ReviseAI recreation v3 — plain SPA.
+   Real backend: Supabase Auth + data sync + AI tutor via backend.js and
+   /api/config + /api/tutor, with localStorage demo fallback until the
+   Cloudflare env vars are set. See README "Real backend". */
 
 const $ = (s, el) => (el || document).querySelector(s);
 const app = $('#app');
@@ -59,6 +61,8 @@ function demoHash(str) {
   for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
   return 'h' + h.toString(36);
 }
+const Backend = window.ReviseAIBackend || null;
+const backendOn = () => !!(Backend && Backend.enabled());
 const users = () => store.get('reviseai_users', {});
 const session = () => store.get('reviseai_session', null);
 const currentUser = () => { const s = session(); return s ? (users()[s.email] || null) : null; };
@@ -72,7 +76,7 @@ function seedData(name) {
       { topic: 'Cell biology', subject: 'Science', score: 55 },
       { topic: 'Essay structure', subject: 'English', score: 61 }
     ],
-    exams: [], quizScores: [], lessonsDone: [], friends: [],
+    exams: [], quizScores: [], lessonsDone: [], subtopicsDone: [], course: null, friends: [],
     decks: [{
       id: 'seed1', title: 'Biology — Cells (starter deck)',
       cards: [
@@ -90,9 +94,112 @@ function data() {
 }
 function saveData(d) {
   const u = currentUser(); if (!u) return;
-  store.set('reviseai_data_' + u.email, d);
+  store.set('reviseai_data_' + u.email, d); // local cache first (offline-safe)
+  if (backendOn()) Backend.scheduleSync(() => data(), u.name);
+}
+/* After Supabase login/boot: remote state wins if it exists, otherwise
+   upload whatever is in the local cache (seed or demo progress). */
+async function syncDown() {
+  const u = currentUser(); if (!u || !backendOn()) return;
+  try {
+    const remote = await Backend.loadRemoteState();
+    if (remote && remote.state && Object.keys(remote.state).length) {
+      const merged = Object.assign(seedData(u.name), remote.state);
+      if (remote.profile) {
+        if (typeof remote.profile.xp === 'number') merged.xp = remote.profile.xp;
+        if (typeof remote.profile.streak === 'number') merged.streak = remote.profile.streak;
+        if (remote.profile.selected_course) merged.course = remote.profile.selected_course;
+      }
+      store.set('reviseai_data_' + u.email, merged);
+    } else {
+      await Backend.pushState(data(), u.name);
+    }
+  } catch (e) { /* offline / RLS not set up yet: local cache keeps working */ }
 }
 function addXP(d, n) { d.xp += n; d.activity[6] += n; }
+
+
+/* ---------------- ReviseAI content backend (data/ built by tools/build-data.py) ---------------- */
+const _jsonCache = new Map();
+function fetchJSON(path) {
+  if (!_jsonCache.has(path)) {
+    _jsonCache.set(path, fetch('/' + path).then(r => {
+      if (!r.ok) throw new Error(path + ' returned ' + r.status);
+      return r.json();
+    }).catch(e => { _jsonCache.delete(path); throw e; }));
+  }
+  return _jsonCache.get(path);
+}
+const loadCatalog = () => fetchJSON('data/catalog.json').then(j => j.courses.filter(c => c.offered));
+const courseKey = c => c.level + '|' + c.board + '|' + c.slug;
+function currentCourse(d, catalog) {
+  const found = catalog.find(c => d.course && courseKey(c) === courseKey(d.course));
+  const course = found || catalog.find(c => c.level === 'BTEC' && c.slug === 'business') || catalog[0];
+  d.course = { level: course.level, board: course.board, slug: course.slug };
+  return course;
+}
+const courseLabel = c => c.level + ' ' + c.subject + ' · ' + c.boardLabel + (c.specCode ? ' (' + c.specCode + ')' : '');
+function loadCourseData(course) {
+  return Promise.all([
+    fetchJSON(course.dataPath),
+    course.overlayPath ? fetchJSON(course.overlayPath).catch(() => null) : Promise.resolve(null)
+  ]).then(([core, overlay]) => ({ core, overlay }));
+}
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const loadingHTML = what => `<div class="card empty">Loading ${esc(what)}…</div>`;
+const errorHTML = what => `<div class="card empty">Could not load ${esc(what)}. Check your connection and refresh the page.</div>`;
+
+/* Level -> Board -> Subject picker, only offered courses. Persists d.course. */
+function mountCoursePicker(el, d, onChange) {
+  el.innerHTML = loadingHTML('subjects');
+  loadCatalog().then(catalog => {
+    let course = currentCourse(d, catalog);
+    function draw() {
+      const levels = [...new Set(catalog.map(c => c.level))];
+      const boards = [...new Map(catalog.filter(c => c.level === course.level)
+        .map(c => [c.board, c.boardLabel])).entries()];
+      const subjects = catalog.filter(c => c.level === course.level && c.board === course.board);
+      el.innerHTML = `<div class="card"><h2>Your subject</h2>
+        <label>Level</label><select data-cp="level">${levels.map(l =>
+          `<option ${l === course.level ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <label>Exam board</label><select data-cp="board">${boards.map(([b, label]) =>
+          `<option value="${b}" ${b === course.board ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select>
+        <label>Subject</label><select data-cp="subject">${subjects.map(c =>
+          `<option value="${c.slug}" ${c.slug === course.slug ? 'selected' : ''}>${esc(c.subject)}${c.specCode ? ' (' + esc(c.specCode) + ')' : ''}</option>`).join('')}</select>
+        <p class="small mt">${course.counts.flashcards} flashcards · ${course.counts.questions} questions ·
+          ${course.counts.subtopics} lesson topics · ${course.counts.glossary} glossary terms</p></div>`;
+      el.querySelectorAll('[data-cp]').forEach(sel => sel.onchange = () => {
+        const level = el.querySelector('[data-cp="level"]').value;
+        let board = el.querySelector('[data-cp="board"]').value;
+        let slug = el.querySelector('[data-cp="subject"]').value;
+        if (sel.dataset.cp === 'level' || !catalog.some(c => c.level === level && c.board === board)) {
+          board = catalog.find(c => c.level === level).board;
+        }
+        if (sel.dataset.cp !== 'subject' ||
+            !catalog.some(c => c.level === level && c.board === board && c.slug === slug)) {
+          slug = catalog.find(c => c.level === level && c.board === board).slug;
+        }
+        course = catalog.find(c => c.level === level && c.board === board && c.slug === slug);
+        d.course = { level, board, slug };
+        saveData(d); draw(); onChange(course);
+      });
+    }
+    draw(); onChange(course);
+  }).catch(() => { el.innerHTML = errorHTML('the subject list'); });
+}
+function overlayHTML(course, overlay) {
+  if (!overlay || !overlay.overlay) return '';
+  const o = overlay.overlay;
+  const pretty = k => k.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+  const val = v => (Array.isArray(v) ? v : [v]).map(x =>
+    /^https?:\/\//.test(x) ? `<a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a>` : esc(x)).join('<br>');
+  const rows = Object.entries(o)
+    .filter(([k]) => !['board', 'spec_code', 'status', 'availability'].includes(k))
+    .slice(0, 8)
+    .map(([k, v]) => `<div class="row"><span><strong style="color:var(--heading)">${esc(pretty(k))}</strong><br>
+      <span class="small">${val(v)}</span></span></div>`).join('');
+  return `<div class="card mt"><h2>${esc(courseLabel(course))}</h2>${rows}</div>`;
+}
 
 /* ---------------- router ---------------- */
 function go(path) { history.pushState({}, '', path); render(); window.scrollTo(0, 0); }
@@ -220,22 +327,63 @@ function viewAuth() {
       draw();
     };
     const forgot = $('#forgot');
-    if (forgot) forgot.onclick = () => {
+    if (forgot) forgot.onclick = async () => {
       const em = $('#f-email').value.trim().toLowerCase();
       if (!em) return toast('Enter your email first, then tap Forgot password.', 'error');
+      if (backendOn()) {
+        try { await Backend.recover(em); } catch (e) { /* generic toast either way */ }
+        return toast('If that email has an account, a password reset link is on its way. Check your inbox.', 'success');
+      }
       if (!users()[em]) return toast('No account found for that email. Check it or sign up free.', 'error');
       toast('Demo build: password reset emails need Supabase connected. Your account is saved in this browser.', 'success');
     };
-    $('#auth-form').onsubmit = e => {
+    $('#auth-form').onsubmit = async e => {
       e.preventDefault();
       const form = e.target;
       if (!form.checkValidity()) { form.reportValidity(); return; }
       const em = $('#f-email').value.trim().toLowerCase();
       const pass = $('#f-pass').value;
-      const all = users();
       const btn = form.querySelector('button[type="submit"]');
       email = em;
       btn.disabled = true; btn.textContent = 'Loading...';
+      if (backendOn()) {
+        try {
+          if (signup) {
+            const name = $('#f-name').value.trim();
+            const res = await Backend.signUp(name, em, pass);
+            if (res.needsConfirmation) {
+              mode = 'login';
+              history.replaceState({}, '', '/auth?mode=login');
+              draw();
+              toast('Check your email to confirm your account, then log in.', 'success');
+              return;
+            }
+            if (!store.get('reviseai_data_' + em, null)) store.set('reviseai_data_' + em, seedData(name));
+            await syncDown();
+            toast('Welcome to ReviseAI, ' + name.split(' ')[0] + '! 🎉', 'success');
+            go('/app');
+          } else {
+            await Backend.signIn(em, pass);
+            await syncDown();
+            const u = currentUser();
+            toast('Welcome back' + (u ? ', ' + u.name.split(' ')[0] : '') + '! 🔥', 'success');
+            go('/app');
+          }
+        } catch (err) {
+          const msg = String(err && err.message || '');
+          toast(/invalid login credentials/i.test(msg)
+            ? 'Incorrect email or password. Try again or use Forgot password.'
+            : /already registered|already exists/i.test(msg)
+              ? 'An account with that email already exists. Log in instead.'
+              : /email not confirmed/i.test(msg)
+                ? 'Check your email to confirm your account, then log in.'
+                : (msg || 'Something went wrong. Please try again.'), 'error');
+          draw();
+        }
+        return;
+      }
+      /* Demo fallback (no Supabase config): localStorage accounts. */
+      const all = users();
       if (signup) {
         const name = $('#f-name').value.trim();
         if (all[em]) { toast('An account with that email already exists. Log in instead.', 'error'); draw(); return; }
@@ -293,7 +441,8 @@ function viewApp(path) {
   if (path === '/app/friends') return viewFriends(main, u, d);
   main.innerHTML = '<h1>Not found</h1><p><a href="/app" data-link>Back to dashboard</a></p>';
 }
-function logout() {
+async function logout() {
+  if (backendOn()) { try { await Backend.signOut(); } catch (e) {} }
   try { localStorage.removeItem('reviseai_session'); } catch (e) {}
   toast('Logged out. See you soon!', 'success');
   go('/');
@@ -345,24 +494,14 @@ function viewDashboard(main, u, d) {
 }
 
 /* ---------------- Exam Ready planner ---------------- */
-const TOPICS = {
-  Maths: ['Number & ratio', 'Algebra', 'Geometry & measures', 'Probability & statistics', 'Past paper practice'],
-  English: ['Reading comprehension', 'Essay structure', 'Language analysis', 'Poetry & texts', 'Timed writing'],
-  Science: ['Cell biology', 'Atomic structure', 'Forces & energy', 'Chemical reactions', 'Required practicals'],
-  Business: ['Marketing', 'Finance', 'Operations', 'Human resources', 'Case study practice'],
-  Psychology: ['Memory', 'Research methods', 'Health psychology', 'Social influence', 'Essay practice'],
-  History: ['Key events timeline', 'Source analysis', 'Causation essays', 'Interpretations', 'Past paper practice']
-};
 function viewPlanner(main, d) {
   const today = new Date().toISOString().slice(0, 10);
+  let course = null;
   main.innerHTML = `
-    ${head('🎯 Exam Ready', 'Tell us the exam date. We build the plan backwards from it.')}
-    <div class="card"><h2>Add an exam</h2>
+    ${head('🎯 Exam Ready', 'Tell us the exam date. We build the plan backwards from it, using your real subject topics.')}
+    <div id="planner-picker"></div>
+    <div class="card mt"><h2>Add an exam</h2>
       <form id="exam-form">
-        <label for="e-subject">Subject</label>
-        <select id="e-subject" required>${Object.keys(TOPICS).map(s => `<option>${s}</option>`).join('')}</select>
-        <label for="e-level">Level</label>
-        <select id="e-level" required><option>GCSE</option><option>A-Level</option><option>AS Level</option><option>BTEC</option></select>
         <label for="e-date">Exam date</label>
         <input id="e-date" type="date" required min="${today}">
         <label for="e-per">Sessions per week</label>
@@ -370,6 +509,7 @@ function viewPlanner(main, d) {
         <p class="mt"><button class="btn btn-grad" type="submit">Build my plan</button></p>
       </form></div>
     <div id="exam-list" class="mt"></div>`;
+  mountCoursePicker($('#planner-picker'), d, c => { course = c; });
   function drawList() {
     $('#exam-list').innerHTML = d.exams.length ? d.exams.map((x, xi) => {
       const left = Math.max(0, Math.ceil((new Date(x.date) - Date.now()) / 864e5));
@@ -384,9 +524,9 @@ function viewPlanner(main, d) {
     }).join('') : '<div class="card empty">No exams yet — add your first one above.</div>';
     main.querySelectorAll('[data-done]').forEach(cb => cb.onchange = () => {
       const [xi, si] = cb.dataset.done.split(':').map(Number);
-      const s = d.exams[xi].plan[si];
-      if (cb.checked && !s.done) { s.done = true; addXP(d, 20); toast('+20 XP — session done! 🎉', 'success'); }
-      if (!cb.checked) s.done = false;
+      const sess = d.exams[xi].plan[si];
+      if (cb.checked && !sess.done) { sess.done = true; addXP(d, 20); toast('+20 XP — session done! 🎉', 'success'); }
+      if (!cb.checked) sess.done = false;
       saveData(d); drawList();
     });
     main.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
@@ -394,25 +534,30 @@ function viewPlanner(main, d) {
     });
   }
   drawList();
-  $('#exam-form').onsubmit = e => {
+  $('#exam-form').onsubmit = async e => {
     e.preventDefault();
-    const subject = $('#e-subject').value, level = $('#e-level').value;
+    if (!course) return toast('Subjects are still loading — try again in a second.', 'error');
     const date = $('#e-date').value, perWeek = Number($('#e-per').value);
     const days = Math.ceil((new Date(date) - Date.now()) / 864e5);
     if (days < 1) return toast('Pick a future exam date.', 'error');
+    let topics = [];
+    try {
+      const { core } = await loadCourseData(course);
+      topics = core.topics.flatMap(t => t.subtopics.map(st => st.title));
+    } catch (err) { /* fall back below */ }
+    if (!topics.length) topics = ['Core knowledge', 'Exam technique', 'Past paper practice'];
     const total = Math.max(3, Math.min(30, Math.round((days / 7) * perWeek)));
-    const topics = TOPICS[subject];
     const plan = [];
     for (let i = 0; i < total; i++) {
       const when = new Date(Date.now() + (days * (i + 1) / (total + 1)) * 864e5);
       plan.push({
-        topic: topics[i % topics.length] + (i >= topics.length ? ' (round ' + (Math.floor(i / topics.length) + 1) + ')' : ''),
+        topic: topics[Math.floor(i * topics.length / total) % topics.length],
         when: when.toISOString().slice(0, 10), mins: i === total - 1 ? 60 : 35, done: false
       });
     }
-    d.exams.push({ subject, level, date, perWeek, plan });
+    d.exams.push({ subject: course.subject, level: course.level, board: course.boardLabel, date, perWeek, plan });
     saveData(d); drawList();
-    toast('Plan built: ' + total + ' sessions before your ' + subject + ' exam. 🎯', 'success');
+    toast('Plan built: ' + total + ' sessions before your ' + course.subject + ' exam. 🎯', 'success');
   };
 }
 
@@ -438,8 +583,10 @@ function cardsFromNotes(notes) {
 function viewFlashcards(main, d) {
   let study = null; // {deck, idx, flipped}
   main.innerHTML = `
-    ${head('🃏 AI Flashcards', 'Paste notes, get a deck. Flip, mark know / don\'t know, repeat the weak ones.')}
-    <div id="fc-zone"></div>
+    ${head('🃏 Flashcards', 'Study your subject deck, or paste notes and get your own. Flip, mark know / don\'t know, repeat the weak ones.')}
+    <div id="fc-picker"></div>
+    <div class="card mt"><h2>Study your subject</h2><div id="fc-subject">${loadingHTML('your subject')}</div></div>
+    <div id="fc-zone" class="mt"></div>
     <div class="grid2 mt">
       <div class="card"><h2>Create from notes</h2>
         <form id="deck-form">
@@ -448,7 +595,7 @@ function viewFlashcards(main, d) {
           <label for="d-notes">Your notes</label>
           <textarea id="d-notes" required placeholder="One fact per line works best, e.g.&#10;Mitochondria: releases energy in respiration&#10;Chlorophyll: green pigment that absorbs light"></textarea>
           <p class="mt"><button class="btn btn-grad" type="submit">Generate deck</button></p>
-          <p class="small">Demo generation runs locally. The AI version plugs in with the tutor API key.</p>
+          <p class="small">AI generation when the tutor API key is switched on; otherwise local rules from your notes.</p>
         </form></div>
       <div class="card"><h2>Import a deck</h2>
         <p>CSV format: one card per line, <strong style="color:var(--heading)">question,answer</strong>.
@@ -516,14 +663,58 @@ function viewFlashcards(main, d) {
       c.known = false; study.idx++; study.flipped = false; saveData(d); drawStudy(); drawDecks();
     };
   }
+
+  let fcCourse = null;
+  mountCoursePicker($('#fc-picker'), d, course => {
+    fcCourse = course;
+    $('#fc-subject').innerHTML = loadingHTML(course.subject + ' flashcards');
+    loadCourseData(course).then(({ core }) => {
+      const topics = [...new Set(core.flashcards.map(c => c.topic).filter(Boolean))];
+      $('#fc-subject').innerHTML = `
+        <p>${core.flashcards.length} flashcards for <strong style="color:var(--heading)">${esc(courseLabel(course))}</strong>.</p>
+        <label for="fc-topic">Topic</label>
+        <select id="fc-topic"><option value="">All topics</option>
+          ${topics.map(t => `<option>${esc(t)}</option>`).join('')}</select>
+        <p class="mt"><button class="btn btn-grad" id="fc-start">Start subject deck (30 cards)</button></p>`;
+      $('#fc-start').onclick = () => {
+        const topic = $('#fc-topic').value;
+        const pool = topic ? core.flashcards.filter(c => c.topic === topic) : core.flashcards;
+        if (!pool.length) return toast('No flashcards for that topic yet.', 'error');
+        study = {
+          deck: { title: courseLabel(course) + (topic ? ' — ' + topic : ''),
+                  cards: shuffle(pool).slice(0, 30).map(c => ({ q: c.front, a: c.back, known: null })) },
+          idx: 0, flipped: false
+        };
+        drawStudy(); $('#fc-zone').scrollIntoView({ behavior: 'smooth' });
+      };
+    }).catch(() => { $('#fc-subject').innerHTML = errorHTML('flashcards'); });
+  });
   drawDecks();
-  $('#deck-form').onsubmit = e => {
+  $('#deck-form').onsubmit = async e => {
     e.preventDefault();
-    const cards = cardsFromNotes($('#d-notes').value);
+    const notes = $('#d-notes').value;
+    const title = $('#d-title').value.trim();
+    const btn = e.target.querySelector('button[type="submit"]');
+    btn.disabled = true; btn.textContent = 'Generating…';
+    let cards = null, aiUsed = false;
+    try {
+      const r = await fetch('/api/tutor', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'flashcards', message: notes.slice(0, 20000),
+          context: { course: fcCourse ? courseLabel(fcCourse) : '' } })
+      });
+      const j = await r.json().catch(() => null);
+      if (r.ok && j && Array.isArray(j.cards) && j.cards.length) {
+        cards = j.cards.map(c => ({ q: String(c.q), a: String(c.a), known: null }));
+        aiUsed = true;
+      }
+    } catch (err) { /* fall through to local rules */ }
+    if (!cards) cards = cardsFromNotes(notes);
+    btn.disabled = false; btn.textContent = 'Generate deck';
     if (!cards.length) return toast('Add a few lines of notes first — one fact per line works best.', 'error');
-    d.decks.unshift({ id: 'd' + Date.now(), title: $('#d-title').value.trim(), cards });
+    d.decks.unshift({ id: 'd' + Date.now(), title, cards });
     saveData(d); drawDecks();
-    toast('Deck created with ' + cards.length + ' cards. 🃏', 'success');
+    toast('Deck created with ' + cards.length + ' cards' + (aiUsed ? ' by AI' : '') + '. 🃏', 'success');
     e.target.reset();
   };
   $('#csv-btn').onclick = () => {
@@ -545,49 +736,75 @@ function viewFlashcards(main, d) {
   };
 }
 
-/* ---------------- Learn ---------------- */
-const LESSONS = [
-  ['GCSE', 'Maths', 'Quadratic equations', 'Factorise first: find two numbers that multiply to c and add to b. If it will not factorise, use the quadratic formula x = (−b ± √(b²−4ac)) / 2a. Always check by substituting back in.'],
-  ['GCSE', 'Maths', 'Ratio & proportion', 'Share in a ratio by adding the parts, dividing the total by the parts, then multiplying. For proportion, find the value of one unit first.'],
-  ['GCSE', 'Science', 'Cell biology', 'Mitochondria release energy in respiration. Ribosomes make proteins. The cell membrane controls entry and exit. Plant cells also have a cell wall, chloroplasts and a permanent vacuole.'],
-  ['GCSE', 'Science', 'Atomic structure', 'Protons and neutrons sit in the nucleus; electrons orbit in shells (2, 8, 8). Atomic number = protons. Mass number = protons + neutrons. Isotopes have the same protons, different neutrons.'],
-  ['GCSE', 'English', 'Essay structure', 'Point, Evidence, Explain, Link. Open with a clear thesis, use short quotations, analyse single words, and link every paragraph back to the question.'],
-  ['A-Level', 'Maths', 'Differentiation basics', 'For y = xⁿ, dy/dx = nxⁿ⁻¹. The derivative is the gradient function: set it to zero to find stationary points, then use the second derivative to classify them.'],
-  ['A-Level', 'Psychology', 'Memory models', 'The multi-store model splits memory into sensory register, short-term (7±2 items, ~18–30s) and long-term store. Rehearsal moves information into long-term memory.'],
-  ['A-Level', 'Business', 'Marketing mix', 'Product, Price, Place, Promotion. Strong answers link each decision to the target market and to competitors, then judge which element matters most.'],
-  ['BTEC', 'Business', 'Finance: break-even', 'Break-even output = fixed costs ÷ (selling price − variable cost per unit). Above break-even the business makes profit; below it, a loss. Show the formula, substitute, then conclude.'],
-  ['BTEC', 'Science', 'Health psychology', 'Health belief models explain behaviour through perceived susceptibility, severity, benefits and barriers. Link each factor to a real example in your coursework.'],
-  ['AS Level', 'Psychology', 'Research methods', 'Name the method, the design (independent groups / repeated measures / matched pairs), one strength, one limitation, and how you would improve reliability or validity.'],
-  ['AS Level', 'Maths', 'Trigonometry', 'SOH CAH TOA for right-angled triangles. Sine rule for a side/angle pair, cosine rule when you know two sides and the included angle.']
-];
+/* ---------------- Learn (real subject browser) ---------------- */
 function viewLearn(main, d) {
-  let level = 'All';
+  d.subtopicsDone = d.subtopicsDone || [];
   main.innerHTML = `
-    ${head('📚 Learn', 'Spec-matched lessons for GCSE, A-Level, AS Level and BTEC. Finish a lesson for +15 XP.')}
-    <div class="chips">${['All', 'GCSE', 'A-Level', 'AS Level', 'BTEC'].map(l =>
-      `<button class="chip ${l === 'All' ? 'active' : ''}" data-level="${l}">${l}</button>`).join('')}</div>
-    <div id="lesson-zone"></div>`;
-  function draw() {
-    const list = LESSONS.filter(l => level === 'All' || l[0] === level);
-    $('#lesson-zone').innerHTML = '<div class="grid2">' + list.map(l => {
-      const key = l[0] + ':' + l[2];
-      const done = d.lessonsDone.includes(key);
-      return `<article class="card"><span class="badge">${l[0]}</span> <span class="badge amber">${esc(l[1])}</span>
-        <h3 style="margin:12px 0 8px">${esc(l[2])}</h3><p>${esc(l[3])}</p>
-        <p class="btn-row"><button class="btn ${done ? 'btn-ghost' : 'btn-green'} btn-sm" data-lesson="${esc(key)}" ${done ? 'disabled' : ''}>
-        ${done ? '✓ Completed' : 'Mark complete (+15 XP)'}</button></p></article>`;
-    }).join('') + '</div>';
-    main.querySelectorAll('[data-lesson]').forEach(b => b.onclick = () => {
-      d.lessonsDone.push(b.dataset.lesson); addXP(d, 15); saveData(d); draw();
-      toast('+15 XP — lesson complete! 📚', 'success');
-    });
-  }
-  main.querySelectorAll('[data-level]').forEach(c => c.onclick = () => {
-    level = c.dataset.level;
-    main.querySelectorAll('[data-level]').forEach(x => x.classList.toggle('active', x === c));
-    draw();
+    ${head('📚 Learn', 'Real lessons for your subject and exam board. Finish a topic for +15 XP.')}
+    <div id="learn-picker"></div>
+    <div id="learn-zone" class="mt">${loadingHTML('lessons')}</div>`;
+  mountCoursePicker($('#learn-picker'), d, course => {
+    const zone = $('#learn-zone');
+    zone.innerHTML = loadingHTML(course.subject + ' lessons');
+    loadCourseData(course).then(({ core, overlay }) => {
+      const doneKey = st => course.level + ':' + course.slug + ':' + st.title;
+      function drawList() {
+        const total = core.topics.reduce((n, t) => n + t.subtopics.length, 0);
+        const done = core.topics.reduce((n, t) =>
+          n + t.subtopics.filter(st => d.subtopicsDone.includes(doneKey(st))).length, 0);
+        zone.innerHTML = overlayHTML(course, overlay) + `
+          <div class="card mt"><h2>${esc(core.subject)}</h2>
+            ${core.overview ? `<p>${esc(core.overview)}</p>` : ''}
+            <p class="small">${done} of ${total} topics completed</p>
+            <div class="bar"><i style="width:${total ? (done / total) * 100 : 0}%"></i></div></div>
+          ${core.topics.map((t, ti) => `<div class="card mt"><h2>${esc(t.title)}</h2>
+            ${t.subtopics.map((st, si) => `<div class="row"><span>
+              <strong style="color:var(--heading)">${esc(st.title)}</strong></span>
+              <span>${d.subtopicsDone.includes(doneKey(st)) ? '<span class="badge">✓ Done</span> ' : ''}
+              <button class="btn btn-green btn-sm" data-open="${ti}:${si}">Read</button></span></div>`).join('')}
+            </div>`).join('')}
+          ${core.glossary.length ? `<div class="card mt"><h2>Glossary</h2>
+            ${core.glossary.map(g => `<div class="row"><span><strong style="color:var(--heading)">${esc(g.term)}</strong>
+              <br><span class="small">${esc(g.definition)}${g.example ? ' — ' + esc(g.example) : ''}</span></span></div>`).join('')}</div>` : ''}
+          ${core.formulas.length ? `<div class="card mt"><h2>Formulas &amp; procedures</h2>
+            ${core.formulas.map(f => `<div class="row"><span><strong style="color:var(--heading)">${esc(f.name)}</strong>
+              <br><span class="small">${esc(f.formula)}${f.when ? '<br>Use: ' + esc(f.when) : ''}${f.example ? '<br>Example: ' + esc(f.example) : ''}</span></span></div>`).join('')}</div>` : ''}
+          ${core.practicals.length ? `<div class="card mt"><h2>Required practicals</h2>
+            ${core.practicals.map(pr => `<div class="row"><span><strong style="color:var(--heading)">${esc(pr.name)}</strong>
+              ${pr.detail ? `<br><span class="small">${esc(pr.detail)}</span>` : ''}</span></div>`).join('')}</div>` : ''}`;
+        zone.querySelectorAll('[data-open]').forEach(b => b.onclick = () => {
+          const [ti, si] = b.dataset.open.split(':').map(Number);
+          drawReader(core.topics[ti], core.topics[ti].subtopics[si]);
+          zone.scrollIntoView({ behavior: 'smooth' });
+        });
+      }
+      function section(title, items) {
+        if (!items || !items.length) return '';
+        return `<h3 class="mt">${title}</h3><ul>${items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+      }
+      function drawReader(topic, st) {
+        const done = d.subtopicsDone.includes(doneKey(st));
+        zone.innerHTML = `<div class="card">
+          <p class="btn-row"><button class="btn btn-ghost btn-sm" id="learn-back">← All topics</button></p>
+          <span class="badge">${esc(topic.title)}</span>
+          <h2 style="margin-top:12px">${esc(st.title)}</h2>
+          ${st.notes.split(/\n+/).filter(Boolean).map(par => `<p>${esc(par)}</p>`).join('')}
+          ${section('Key points', st.keyPoints)}
+          ${section('Examples', st.examples)}
+          ${section('Exam tips', st.examTips)}
+          ${section('Watch out for', st.misconceptions)}
+          <p class="btn-row mt"><button class="btn ${done ? 'btn-ghost' : 'btn-green'}" id="learn-done" ${done ? 'disabled' : ''}>
+            ${done ? '✓ Completed' : 'Mark complete (+15 XP)'}</button></p></div>`;
+        $('#learn-back').onclick = drawList;
+        const btn = $('#learn-done');
+        if (btn && !done) btn.onclick = () => {
+          d.subtopicsDone.push(doneKey(st)); addXP(d, 15); saveData(d);
+          toast('+15 XP — topic complete! 📚', 'success'); drawReader(topic, st);
+        };
+      }
+      drawList();
+    }).catch(() => { zone.innerHTML = errorHTML('lessons'); });
   });
-  draw();
 }
 
 /* ---------------- AI tutor (demo brain + API stub) ---------------- */
@@ -621,12 +838,44 @@ function markingFeedback(text) {
     (words < 60 ? 'Develop each point further — aim for 100+ words.' : 'Good length. Now tighten your opening point.') +
     '\nFull AI marking switches on with the tutor API key.';
 }
+
+const STOPWORDS = new Set('what is the a an how do does why when where which who can you explain tell me about of in on for to and or with it this that are was were be been i my we'.split(' '));
+function tutorHits(core, q) {
+  const words = [...new Set(q.toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').split(/\s+/)
+    .filter(w => w.length > 2 && !STOPWORDS.has(w)))];
+  if (!words.length) return null;
+  const score = text => { const t = text.toLowerCase(); return words.reduce((n, w) => n + (t.includes(w) ? 1 : 0), 0); };
+  const hits = [];
+  core.glossary.forEach(g => {
+    const sc = score(g.term) * 3 + score(g.definition);
+    if (sc) hits.push({ sc, text: g.term + ': ' + g.definition + (g.example ? ' Example: ' + g.example : ''), where: 'Glossary' });
+  });
+  core.topics.forEach(t => t.subtopics.forEach(st => {
+    const sc = score(st.title) * 3 + score(st.notes) + score(st.keyPoints.join(' '));
+    if (sc) hits.push({ sc, text: st.notes.slice(0, 700) + (st.keyPoints.length ? '\nKey points: ' + st.keyPoints.slice(0, 4).join('; ') : ''),
+                        where: t.title + ' → ' + st.title });
+  }));
+  core.flashcards.forEach(c => {
+    const sc = score(c.front) * 2 + score(c.back);
+    if (sc) hits.push({ sc, text: c.front + '\n' + c.back, where: c.topic || 'Flashcards' });
+  });
+  hits.sort((a, b) => b.sc - a.sc);
+  return hits;
+}
+function backendTutorReply(core, course, q) {
+  const hits = tutorHits(core, q);
+  if (!hits.length || hits[0].sc < 2) return null;
+  return 'From your ' + courseLabel(course) + ' notes (' + hits[0].where + '):\n' + hits[0].text +
+    (hits[1] && hits[1].where !== hits[0].where ? '\n\nRelated (' + hits[1].where + '): ' + hits[1].text.slice(0, 350) : '');
+}
+
 function viewTutor(main, d) {
   main.innerHTML = `
-    ${head('🤖 AI Tutor', 'Ask, get marked, improve. Demo brain for now — the real AI plugs into /api/tutor.')}
-    <div class="card">
+    ${head('🤖 AI Tutor', 'Ask, get marked, improve. AI answers are grounded in your subject notes when the AI key is switched on.')}
+    <div id="tutor-picker"></div>
+    <div class="card mt">
       <div class="chat" id="chat">
-        <div class="msg bot"><strong>ReviseAI Tutor:</strong> Hey! Ask me a question, or switch to marking and paste an answer.</div>
+        <div class="msg bot"><strong>ReviseAI Tutor:</strong> Hey! Pick your subject above, ask me a question from it, or switch to marking and paste an answer.</div>
       </div>
       <div class="chips mt">
         <button class="chip active" id="mode-ask">Ask a question</button>
@@ -638,7 +887,8 @@ function viewTutor(main, d) {
         <p class="mt"><button class="btn btn-grad" type="submit">Send</button></p>
       </form>
     </div>`;
-  let mode = 'ask';
+  let mode = 'ask', course = null;
+  mountCoursePicker($('#tutor-picker'), d, c => { course = c; });
   const setMode = m => {
     mode = m;
     $('#mode-ask').classList.toggle('active', m === 'ask');
@@ -664,86 +914,108 @@ function viewTutor(main, d) {
     $('#t-input').value = '';
     const thinking = bubble('Thinking…', false);
     let reply = null;
+    let core = null;
+    if (course) { try { core = (await loadCourseData(course)).core; } catch (err) {} }
+    const snippets = core
+      ? tutorHits(core, text).slice(0, 3).map(h => h.where + ': ' + h.text.slice(0, 1000))
+      : [];
     try {
       const r = await fetch('/api/tutor', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode, message: text })
+        body: JSON.stringify({ mode, message: text,
+          context: { course: course ? courseLabel(course) : '', snippets } })
       });
       const j = await r.json().catch(() => null);
       if (r.ok && j && j.reply) reply = j.reply;
     } catch (err) { /* local demo / API not configured: fall through */ }
-    if (!reply) reply = mode === 'mark' ? markingFeedback(text) : demoTutorReply(text);
+    if (!reply && mode === 'mark') reply = markingFeedback(text);
+    if (!reply && course && core) {
+      try {
+        reply = backendTutorReply(core, course, text) ||
+          'I could not find that in your ' + courseLabel(course) + ' notes. Try a keyword from one of these topics: ' +
+          core.topics.slice(0, 6).map(t => t.title).join(', ') + '. Full AI answers switch on with the tutor API key.';
+      } catch (err) { reply = demoTutorReply(text); }
+    }
+    if (!reply) reply = demoTutorReply(text);
     thinking.textContent = reply;
     addXP(d, 2); saveData(d);
   };
 }
 
-/* ---------------- quizzes ---------------- */
-const QUIZ = [
-  ['Maths', 'What are the solutions to x² − 5x + 6 = 0?', ['x = 2 and x = 3', 'x = 1 and x = 6', 'x = −2 and x = −3', 'x = 5 and x = 6'], 0],
-  ['Science', 'Which organelle releases energy in respiration?', ['Ribosome', 'Mitochondria', 'Nucleus', 'Vacuole'], 1],
-  ['English', 'In PEEL, what does the second E stand for?', ['Example', 'Explain', 'Ending', 'Evidence'], 1],
-  ['Maths', 'Share £60 in the ratio 2 : 3. How much is the larger share?', ['£24', '£30', '£36', '£40'], 2],
-  ['Science', 'Atomic number tells you the number of…', ['Neutrons', 'Electrons in the outer shell', 'Protons', 'Shells'], 2],
-  ['Business', 'Fixed costs are £1,000. Price £10, variable cost £6. Break-even output?', ['100 units', '250 units', '400 units', '1,000 units'], 1],
-  ['Psychology', 'Short-term memory capacity is usually given as…', ['3±1 items', '7±2 items', '12±2 items', 'Unlimited'], 1],
-  ['Maths', 'Differentiate y = x³', ['3x', 'x²', '3x²', '3x³'], 2]
-];
+/* ---------------- quizzes (real subject questions, self-marked) ---------------- */
 function viewQuizzes(main, d) {
-  let state = null;
+  let state = null, course = null;
   main.innerHTML = `
-    ${head('❓ Quizzes', 'Mock quizzes with instant marking. Every correct answer is +10 XP.')}
-    <div id="quiz-zone"></div>
+    ${head('❓ Quizzes', '10 questions from your subject. Write your answer, reveal the marking points, mark yourself honestly.')}
+    <div id="quiz-picker"></div>
+    <div id="quiz-zone" class="mt"></div>
     <div class="card mt"><h2>Past scores</h2><div id="score-list"></div></div>`;
+  mountCoursePicker($('#quiz-picker'), d, c => { course = c; state = null; draw(); });
   function drawScores() {
     $('#score-list').innerHTML = d.quizScores.length
       ? d.quizScores.slice().reverse().map(s =>
-        `<div class="row"><span>${esc(s.date)}</span><span class="badge ${s.pct >= 70 ? '' : 'amber'}">${s.score}/${s.total} · ${s.pct}%</span></div>`).join('')
+        `<div class="row"><span>${esc(s.date)}${s.subject ? ' · ' + esc(s.subject) : ''}</span>
+         <span class="badge ${s.pct >= 70 ? '' : 'amber'}">${s.score}/${s.total} · ${s.pct}%</span></div>`).join('')
       : '<p>No quizzes yet — your scores will show here.</p>';
   }
   function draw() {
     const zone = $('#quiz-zone');
+    if (!course) { zone.innerHTML = loadingHTML('subjects'); return; }
     if (!state) {
-      zone.innerHTML = `<div class="card center"><h2>Mixed mock quiz</h2>
-        <p>${QUIZ.length} questions across Maths, Science, English, Business and Psychology.</p>
+      zone.innerHTML = `<div class="card center"><h2>${esc(courseLabel(course))} quiz</h2>
+        <p>10 questions sampled from ${course.counts.questions} in your subject backend.</p>
         <p class="mt"><button class="btn btn-grad" id="start-quiz">Start quiz</button></p></div>`;
-      $('#start-quiz').onclick = () => { state = { idx: 0, score: 0, picked: null }; draw(); };
+      $('#start-quiz').onclick = () => {
+        zone.innerHTML = loadingHTML('questions');
+        loadCourseData(course).then(({ core }) => {
+          const rank = q => /recall|short|define|state|name|multiple|mcq/i.test(q.type || '') ? 0 : 1;
+          const pool = shuffle(core.questions).sort((a, b) => rank(a) - rank(b));
+          state = { questions: pool.slice(0, 10), idx: 0, score: 0, revealed: false, marked: false };
+          draw();
+        }).catch(() => { zone.innerHTML = errorHTML('questions'); });
+      };
       return;
     }
-    if (state.idx >= QUIZ.length) {
-      const pct = Math.round((state.score / QUIZ.length) * 100);
+    if (state.idx >= state.questions.length) {
+      const pct = Math.round((state.score / state.questions.length) * 100);
       zone.innerHTML = `<div class="card center"><h2>${pct >= 70 ? 'Strong work! 🎉' : 'Good effort — keep going 💪'}</h2>
-        <p style="font-size:20px">You scored <strong style="color:var(--heading)">${state.score}/${QUIZ.length} (${pct}%)</strong>
+        <p style="font-size:20px">You scored <strong style="color:var(--heading)">${state.score}/${state.questions.length} (${pct}%)</strong>
         and earned ${state.score * 10} XP.</p>
         <p class="btn-row" style="justify-content:center">
-          <button class="btn btn-green" id="retry">Try again</button>
+          <button class="btn btn-green" id="retry">New quiz</button>
           <a class="btn btn-ghost" href="/app/learn" data-link>Review lessons</a></p></div>`;
       $('#retry').onclick = () => { state = null; draw(); };
       return;
     }
-    const [subject, q, options, answer] = QUIZ[state.idx];
+    const q = state.questions[state.idx];
     zone.innerHTML = `<div class="card">
-      <p class="small">Question ${state.idx + 1} of ${QUIZ.length} · <span class="badge">${subject}</span> · Score ${state.score}</p>
-      <div class="bar"><i style="width:${(state.idx / QUIZ.length) * 100}%"></i></div>
-      <h2 style="margin-top:18px">${esc(q)}</h2>
-      ${options.map((o, i) => {
-        let cls = '';
-        if (state.picked !== null) cls = i === answer ? 'right' : (i === state.picked ? 'wrong' : '');
-        return `<button class="option ${cls}" data-opt="${i}" ${state.picked !== null ? 'disabled' : ''}>${esc(o)}</button>`;
-      }).join('')}
-      ${state.picked !== null ? `<p class="mt"><strong style="color:var(--heading)">${state.picked === answer ? '✓ Correct! +10 XP' : '✗ Not quite — the answer is highlighted.'}</strong></p>
-        <p class="btn-row"><button class="btn btn-grad" id="next-q">${state.idx === QUIZ.length - 1 ? 'See result' : 'Next question'}</button></p>` : ''}
+      <p class="small">Question ${state.idx + 1} of ${state.questions.length}
+        ${q.topic ? '· <span class="badge">' + esc(q.topic) + '</span>' : ''}
+        ${q.marks ? '· ' + q.marks + ' marks' : ''} · Score ${state.score}</p>
+      <div class="bar"><i style="width:${(state.idx / state.questions.length) * 100}%"></i></div>
+      <h2 style="margin-top:18px">${esc(q.stem)}</h2>
+      ${state.revealed ? `
+        ${q.markingPoints.length ? `<h3 class="mt">Marking points</h3><ul>${q.markingPoints.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
+        ${q.modelAnswer ? `<h3 class="mt">Model answer</h3><p>${esc(q.modelAnswer)}</p>` : ''}
+        ${state.marked ? `<p class="btn-row mt"><button class="btn btn-grad" id="next-q">
+            ${state.idx === state.questions.length - 1 ? 'See result' : 'Next question'}</button></p>`
+          : `<p class="btn-row mt"><button class="btn btn-ghost" id="missed">✗ Missed it</button>
+            <button class="btn btn-green" id="got-it">✓ Got it (+10 XP)</button></p>`}`
+      : `<p class="small">Say or write your answer first — then check it against the marking points.</p>
+         <p class="btn-row mt"><button class="btn btn-grad" id="reveal">Reveal marking points</button></p>`}
     </div>`;
-    zone.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
-      state.picked = Number(b.dataset.opt);
-      if (state.picked === answer) { state.score++; addXP(d, 10); saveData(d); }
-      draw();
-    });
+    const reveal = $('#reveal');
+    if (reveal) reveal.onclick = () => { state.revealed = true; draw(); };
+    const got = $('#got-it'), missed = $('#missed');
+    if (got) got.onclick = () => { state.score++; addXP(d, 10); saveData(d); state.marked = true; draw(); };
+    if (missed) missed.onclick = () => { state.marked = true; draw(); };
     const next = $('#next-q');
     if (next) next.onclick = () => {
-      state.idx++; state.picked = null;
-      if (state.idx >= QUIZ.length) {
-        d.quizScores.push({ date: new Date().toISOString().slice(0, 10), score: state.score, total: QUIZ.length, pct: Math.round((state.score / QUIZ.length) * 100) });
+      state.idx++; state.revealed = false; state.marked = false;
+      if (state.idx >= state.questions.length) {
+        d.quizScores.push({ date: new Date().toISOString().slice(0, 10), score: state.score,
+          total: state.questions.length, pct: Math.round((state.score / state.questions.length) * 100),
+          subject: courseLabel(course) });
         saveData(d); drawScores();
       }
       draw();
@@ -770,7 +1042,7 @@ function viewFriends(main, u, d) {
     ${head('🏆 Friends & leaderboard', 'Friendly competition: climb the board with XP from flashcards, lessons and quizzes.')}
     <div class="grid2">
       <div class="card"><h2>This week</h2><div id="board"></div>
-        <p class="small mt">Demo students for now — real friends arrive with Supabase accounts.</p></div>
+        <p class="small mt" id="board-note">Demo students for now — real rankings arrive with Supabase accounts.</p></div>
       <div class="card"><h2>Add a friend</h2>
         <form id="friend-form">
           <label for="friend-name">Friend's name or code</label>
@@ -782,6 +1054,20 @@ function viewFriends(main, u, d) {
       </div>
     </div>`;
   draw();
+  if (backendOn()) {
+    Backend.leaderboard(20).then(rows => {
+      if (!rows || rows.length < 2 || !$('#board')) return;
+      const me = Backend.user();
+      const real = rows.map(r => [r.display_name + (me && r.id === me.id ? ' (you)' : ''), r.xp]);
+      const extra = d.friends.map(f => [f, 300 + (f.length * 37) % 500]);
+      const all = real.concat(extra).sort((a, b) => b[1] - a[1]);
+      $('#board').innerHTML = `<table><thead><tr><th>#</th><th>Student</th><th>XP</th></tr></thead><tbody>
+        ${all.map((r, i) => `<tr class="${r[0].includes('(you)') ? 'me' : ''}">
+          <td>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td><td>${esc(r[0])}</td><td>${r[1]}</td></tr>`).join('')}
+        </tbody></table>`;
+      const note = $('#board-note'); if (note) note.textContent = 'Real students, ranked by XP.';
+    }).catch(() => {});
+  }
   $('#friend-form').onsubmit = e => {
     e.preventDefault();
     const name = $('#friend-name').value.trim();
@@ -792,4 +1078,12 @@ function viewFriends(main, u, d) {
   };
 }
 
-render();
+/* Boot: restore Supabase session (if configured) before first render so
+   signed-in state is correct; demo mode renders immediately after the
+   config check fails/absent. */
+(async () => {
+  if (Backend) {
+    try { await Backend.init({ onLogin: () => syncDown() }); } catch (e) {}
+  }
+  render();
+})();

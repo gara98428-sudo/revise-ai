@@ -1,0 +1,269 @@
+'use strict';
+/* ReviseAI real-backend layer: Supabase Auth + PostgREST via direct fetch.
+   Direct REST (not supabase-js CDN) keeps the no-build-step site free of a
+   third-party script dependency; the surface we need is small.
+   Config comes from GET /api/config (Cloudflare env). The anon key is
+   public by design — row-level security protects the data. The
+   service_role key must NEVER appear in frontend code.
+   If config is absent/unreachable, enabled=false and app.js keeps using
+   the existing localStorage demo exactly as before. */
+(function (global) {
+  const SESSION_KEY = 'reviseai_supabase_session';
+  let config = null;          // { supabaseUrl, supabaseAnonKey, aiConfigured }
+  let session = null;         // { access_token, refresh_token, expires_at, user }
+  let syncTimer = null;
+  let lastSyncError = null;
+
+  const ls = {
+    get(k, fb) { try { const v = global.localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch (e) { return fb; } },
+    set(k, v) { try { global.localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+    remove(k) { try { global.localStorage.removeItem(k); } catch (e) {} }
+  };
+  const fetchFn = () => global.fetch.bind(global);
+
+  function enabled() { return !!(config && config.supabaseUrl && config.supabaseAnonKey); }
+  function aiConfigured() { return !!(config && config.aiConfigured); }
+  function user() { return session && session.user ? session.user : null; }
+
+  function authHeaders(extra) {
+    return Object.assign({
+      apikey: config.supabaseAnonKey,
+      'content-type': 'application/json'
+    }, session && session.access_token
+      ? { Authorization: 'Bearer ' + session.access_token } : {}, extra || {});
+  }
+
+  async function readJson(r) { try { return await r.json(); } catch (e) { return null; } }
+  function apiError(status, body, fallback) {
+    const msg = (body && (body.msg || body.message || body.error_description || body.error)) || fallback;
+    const err = new Error(msg); err.status = status; err.body = body; return err;
+  }
+
+  /* ---- config + session boot ---- */
+  async function loadConfig() {
+    try {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 2500) : null;
+      const r = await fetchFn()('/api/config', ctrl ? { signal: ctrl.signal } : undefined);
+      if (timer) clearTimeout(timer);
+      if (!r.ok) return null;
+      const j = await readJson(r);
+      if (!j || !/^https:\/\//.test(j.supabaseUrl || '') || !j.supabaseAnonKey) {
+        config = { aiConfigured: !!(j && j.aiConfigured) };
+        return config;
+      }
+      config = {
+        supabaseUrl: String(j.supabaseUrl).replace(/\/+$/, ''),
+        supabaseAnonKey: String(j.supabaseAnonKey),
+        aiConfigured: !!j.aiConfigured
+      };
+      return config;
+    } catch (e) { return null; }
+  }
+
+  function saveSession(s) {
+    session = s || null;
+    if (s) ls.set(SESSION_KEY, s); else ls.remove(SESSION_KEY);
+    mirrorLocalUser();
+  }
+  /* Keep app.js's synchronous currentUser() working: mirror the Supabase
+     user into the existing local session/users keys (no password stored). */
+  function mirrorLocalUser() {
+    const u = user();
+    if (!u) return;
+    const name = (u.user_metadata && (u.user_metadata.name || u.user_metadata.full_name)) || u.email.split('@')[0];
+    const all = ls.get('reviseai_users', {});
+    all[u.email] = { name, email: u.email, id: u.id, supabase: true };
+    ls.set('reviseai_users', all);
+    ls.set('reviseai_session', { email: u.email });
+  }
+  function clearLocalSession() { ls.remove('reviseai_session'); }
+
+  function normaliseSession(j) {
+    if (!j || !j.access_token) return null;
+    return {
+      access_token: j.access_token,
+      refresh_token: j.refresh_token || null,
+      expires_at: j.expires_at || (Math.floor(Date.now() / 1000) + (j.expires_in || 3600)),
+      user: j.user || null
+    };
+  }
+
+  async function refreshSession() {
+    if (!enabled() || !session || !session.refresh_token) return false;
+    const r = await fetchFn()(config.supabaseUrl + '/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({ refresh_token: session.refresh_token })
+    });
+    const j = await readJson(r);
+    if (!r.ok || !normaliseSession(j)) { saveSession(null); clearLocalSession(); return false; }
+    saveSession(normaliseSession(j));
+    return true;
+  }
+
+  async function fetchUser() {
+    const r = await fetchFn()(config.supabaseUrl + '/auth/v1/user', { headers: authHeaders() });
+    const j = await readJson(r);
+    if (!r.ok || !j || !j.id) return null;
+    session.user = j; saveSession(session);
+    return j;
+  }
+
+  /* Boot: load config; if Supabase is on, restore/refresh session and pull
+     remote state into the local cache. Returns true if UI should re-render
+     with a signed-in user. Never throws — demo fallback on any failure. */
+  async function init(hooks) {
+    hooks = hooks || {};
+    await loadConfig();
+    if (!enabled()) return false;
+    session = ls.get(SESSION_KEY, null);
+    if (!session || !session.access_token) {
+      /* Real auth is on: a leftover demo session must not look signed in. */
+      const demo = ls.get('reviseai_session', null);
+      const all = ls.get('reviseai_users', {});
+      if (demo && !(all[demo.email] && all[demo.email].supabase)) clearLocalSession();
+      return false;
+    }
+    try {
+      const soon = Math.floor(Date.now() / 1000) + 60;
+      if (!session.expires_at || session.expires_at < soon) {
+        if (!(await refreshSession())) return false;
+      }
+      if (!(await fetchUser())) {
+        if (await refreshSession()) await fetchUser();
+        if (!user()) { saveSession(null); clearLocalSession(); return false; }
+      }
+      if (hooks.onLogin) await hooks.onLogin(user());
+      return true;
+    } catch (e) { return !!user(); }
+  }
+
+  /* ---- auth actions ---- */
+  function redirectTo() {
+    try { return global.location.origin + '/auth?mode=login'; } catch (e) { return undefined; }
+  }
+  async function signUp(name, email, password) {
+    const url = config.supabaseUrl + '/auth/v1/signup' +
+      (redirectTo() ? '?redirect_to=' + encodeURIComponent(redirectTo()) : '');
+    const r = await fetchFn()(url, {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({ email, password, data: { name, full_name: name } })
+    });
+    const j = await readJson(r);
+    if (!r.ok) throw apiError(r.status, j, 'Sign up failed. Please try again.');
+    const s = normaliseSession(j);
+    if (s && s.user) { saveSession(s); return { session: s, needsConfirmation: false }; }
+    /* Email confirmation on (or obfuscated duplicate): no session returned. */
+    return { session: null, needsConfirmation: true, user: j };
+  }
+  async function signIn(email, password) {
+    const r = await fetchFn()(config.supabaseUrl + '/auth/v1/token?grant_type=password', {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({ email, password })
+    });
+    const j = await readJson(r);
+    if (!r.ok) throw apiError(r.status, j, 'Log in failed. Please try again.');
+    const s = normaliseSession(j);
+    if (!s) throw apiError(r.status, j, 'Log in failed. Please try again.');
+    saveSession(s);
+    if (!s.user) await fetchUser();
+    return { session };
+  }
+  async function signOut() {
+    try {
+      if (enabled() && session) {
+        await fetchFn()(config.supabaseUrl + '/auth/v1/logout', {
+          method: 'POST', headers: authHeaders(), body: '{}'
+        });
+      }
+    } catch (e) { /* local sign-out still happens */ }
+    saveSession(null); clearLocalSession();
+  }
+  async function recover(email) {
+    const url = config.supabaseUrl + '/auth/v1/recover' +
+      (redirectTo() ? '?redirect_to=' + encodeURIComponent(redirectTo()) : '');
+    const r = await fetchFn()(url, {
+      method: 'POST', headers: authHeaders(), body: JSON.stringify({ email })
+    });
+    if (!r.ok) throw apiError(r.status, await readJson(r), 'Could not send reset email.');
+    return true;
+  }
+
+  /* ---- data sync (PostgREST, RLS: own rows only) ---- */
+  function rest(path, opts) {
+    opts = opts || {};
+    return fetchFn()(config.supabaseUrl + '/rest/v1/' + path, {
+      method: opts.method || 'GET',
+      headers: authHeaders(opts.headers),
+      body: opts.body ? JSON.stringify(opts.body) : undefined
+    });
+  }
+  async function loadRemoteState() {
+    if (!enabled() || !user()) return null;
+    const id = encodeURIComponent(user().id);
+    const [pr, sr] = await Promise.all([
+      rest('profiles?id=eq.' + id + '&select=id,display_name,xp,streak,selected_course,updated_at'),
+      rest('user_state?user_id=eq.' + id + '&select=state,updated_at')
+    ]);
+    if (!pr.ok || !sr.ok) throw apiError(!pr.ok ? pr.status : sr.status, null, 'Could not load your saved progress.');
+    const profiles = await readJson(pr), states = await readJson(sr);
+    return {
+      profile: profiles && profiles[0] ? profiles[0] : null,
+      state: states && states[0] ? states[0].state : null
+    };
+  }
+  async function pushState(d, displayName) {
+    if (!enabled() || !user() || !d) return false;
+    const u = user();
+    const profile = {
+      id: u.id,
+      display_name: displayName || (u.user_metadata && u.user_metadata.name) || u.email.split('@')[0],
+      xp: Math.max(0, Math.round(d.xp || 0)),
+      streak: Math.max(0, Math.round(d.streak || 0)),
+      selected_course: d.course || null,
+      updated_at: new Date().toISOString()
+    };
+    const [pr, sr] = await Promise.all([
+      rest('profiles?on_conflict=id', {
+        method: 'POST', body: profile,
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }
+      }),
+      rest('user_state?on_conflict=user_id', {
+        method: 'POST',
+        body: { user_id: u.id, state: d, updated_at: new Date().toISOString() },
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }
+      })
+    ]);
+    if (!pr.ok || !sr.ok) {
+      lastSyncError = 'sync failed (' + (!pr.ok ? pr.status : sr.status) + ')';
+      return false;
+    }
+    lastSyncError = null;
+    return true;
+  }
+  /* Debounced save; local cache is written synchronously by app.js first,
+     so offline changes survive and sync on the next successful push. */
+  function scheduleSync(getState, displayName) {
+    if (!enabled() || !user()) return;
+    if (syncTimer) clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+      pushState(getState(), displayName).catch(() => { lastSyncError = 'offline'; });
+    }, 1200);
+  }
+  async function leaderboard(limit) {
+    if (!enabled() || !user()) return null;
+    const r = await rest('leaderboard?select=id,display_name,xp&order=xp.desc&limit=' + (limit || 20));
+    if (!r.ok) return null;
+    const rows = await readJson(r);
+    return Array.isArray(rows) ? rows : null;
+  }
+
+  const api = {
+    init, enabled, aiConfigured, user, signUp, signIn, signOut, recover,
+    loadRemoteState, pushState, scheduleSync, leaderboard,
+    _test: { normaliseSession, apiError, get config() { return config; },
+             setConfig(c) { config = c; }, setSession(s) { session = s; } }
+  };
+  global.ReviseAIBackend = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

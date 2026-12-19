@@ -23,11 +23,17 @@ page's claims with working local demo data.
 | `assets.js` | Original mascot + logo as embedded WebP data URIs (~119 KB text). Binary PNGs cannot go through the text-only GitHub push, so they are embedded here instead of kept as files |
 | `styles.css` | Design tokens, dark/light themes, landing/auth/app styles |
 | `app.js` | Router, landing, auth, dashboard, planner, flashcards, Learn, tutor, quizzes, leaderboard |
+| `backend.js` | Supabase Auth + data sync via direct REST fetch (no CDN/build step); demo fallback when unconfigured |
+| `supabase/schema.sql` | Tables, RLS policies, signup trigger, leaderboard view — paste into Supabase SQL editor |
+| `tools/test-backend.mjs` | Mock tests: config fallback, auth shaping, sync, tutor validation (`node tools/test-backend.mjs`) |
 | `favicon.svg` | Pre-JS favicon fallback; JS swaps in the embedded original logo |
 | `_redirects` | SPA fallback `/* /index.html 200` — fixes the original's Netlify 404 on `/auth` refresh |
 | `_headers` | Basic security headers |
 | `robots.txt`, `sitemap.xml` | SEO basics |
-| `functions/api/tutor.js` | Cloudflare Pages Function stub for the real AI tutor |
+| `functions/api/tutor.js` | Cloudflare Pages Function: AI tutor ask/mark/flashcards (501 until `AI_API_KEY` set) |
+| `functions/api/config.js` | Cloudflare Pages Function: public frontend config from env (Supabase URL + anon key, AI on/off) |
+| `data/` | Student-facing subject backend JSON (generated, minified): `catalog.json`, one slim core per subject under `data/<level>/<slug>.json`, board overlays under `data/overlays/…` |
+| `tools/build-data.py` | Regenerates `data/` from `~/workspace/reviseai-content-library/` |
 
 ## Run locally
 
@@ -41,63 +47,132 @@ npx serve .          # or: python3 -m http.server (no SPA fallback: /auth refres
 Open the printed URL, sign up with any email/password (demo account),
 and you land in the app. Data is stored in your browser's localStorage.
 
-## Deploy to Cloudflare Pages (when approved — not done yet)
+## Deploy to Cloudflare Pages (done 2026-12-18)
 
-1. Push this folder to a GitHub repo (e.g. `reviseai-website`).
-2. Cloudflare dashboard → Workers & Pages → Create → Pages → Connect to Git.
-3. Build command: *(none)* · Output directory: `/` (root).
-4. Deploy, test on the `*.pages.dev` staging URL first:
-   landing, `/auth?mode=signup`, `/auth?mode=login`, refresh on `/auth`
-   (must not 404), sign up, every app section.
-5. Only then attach `reviseaii.co.uk` + `www` as custom domains
-   (add the zone to Cloudflare and switch nameservers at the registrar).
-   Keep the Lovable/Netlify original live until staging passes.
+Pushed to `gara98428-sudo/revise-ai` (v3 commit `a7f9243`) and deployed
+as Cloudflare Pages staging: https://revise-ai-4sc.pages.dev/
+(build command: none · output directory: `/`). Final same-size mobile
+dark comparison against the original judged landing and auth ~99%
+indistinguishable; desktop and light-theme side-by-side not yet verified.
+
+Still to do, only with the owner's approval: attach `reviseaii.co.uk` +
+`www` as custom domains (add the zone to Cloudflare and switch
+nameservers at the registrar). Live site is on Netlify with DNS at
+Phase 8 — keep it live until staging is tested and the move is approved.
+
+## Subject backend data
+
+The logged-in app runs on the real ReviseAI content library: 26 BTEC
+subjects, 25 GCSE and 27 A-level subjects, 84 live GCSE + 93 live A-level
+board courses (AQA / Pearson Edexcel / OCR / WJEC Eduqas; 31 board/subject
+combinations that do not exist are flagged not-offered in the catalog and
+never shown in the picker). Each subject core ships once; the board overlay
+(spec code, papers, board differences, official links) loads on top.
+
+Rebuild after editing the content library:
+
+```sh
+python3 tools/build-data.py   # reads ../reviseai-content-library (or $REVISEAI_CONTENT_LIBRARY)
+```
 
 ## Demo vs real
 
-**Working now (front end, localStorage):**
+**Working now:**
 - Landing + auth exactly as studied; sign-up/log-in/forgot-password UI,
   mode switching keeps the email, toasts, native validation.
 - Dashboard (streak, XP, weak topics, weekly progress chart).
-- Exam Ready planner: add subject/level/date → generated session plan.
-- Flashcards: generate decks from pasted notes (simple local rules),
+- Course picker (Level → Board → Subject, offered courses only) shared by
+  Flashcards, Learn, Quizzes, Tutor and Planner; choice saved per user.
+- Exam Ready planner: pick subject + exam date → session plan built from
+  the subject's real topics.
+- Flashcards: shuffled subject deck (optional topic filter) plus decks
+  generated from pasted notes (AI when keyed, local rules otherwise),
   flip + know/don't-know, CSV import (Anki/Quizlet exports as CSV).
-- Learn: 12 sample spec-matched lessons, level filter, completion XP.
-- Quizzes: 8-question mixed mock, instant marking, saved scores.
-- Friends leaderboard with demo students + your XP.
-- AI Tutor chat UI with a small local rule-based brain + demo marking.
+- Learn: real topic → subtopic lessons with notes, key points, examples,
+  exam tips and misconceptions, board overlay (spec code/papers), glossary,
+  formulas and required practicals; +15 XP per completed subtopic.
+- Quizzes: 10 questions sampled from the subject backend, reveal marking
+  points/model answer, self-mark Got it / Missed, saved scores.
+- Friends leaderboard: real XP rankings when Supabase is on, demo
+  students otherwise.
+- AI Tutor: `/api/tutor` ask/mark/flashcards with the selected course +
+  top subject-notes snippets as grounding context; subject-notes/demo
+  fallback until the AI key is on.
 
-**Demo only — replace before real users:**
-- Accounts: stored in localStorage with a non-cryptographic hash.
-  **Not secure, not shared between devices.** Replace with Supabase Auth
-  (the original almost certainly used it) + Postgres tables for
-  decks/exams/XP/friends, with row-level security.
-- AI tutor/marking/flashcard generation: local rules until an AI key is set.
-- Leaderboard students are made up; weak topics are seeded.
+**Code-ready, waiting on owner keys (see "Real backend" below):**
+- Supabase Auth (sign up/in/out, session refresh, password reset,
+  email-confirmation handling) + per-user data sync with RLS.
+- Until the env vars exist, everything falls back to the localStorage
+  demo exactly as before — staging keeps working pre-keys. Demo
+  accounts are **not secure and not shared between devices**; once
+  Supabase is switched on, demo sessions are signed out and students
+  create real accounts (local demo progress uploads on first login
+  only if that browser then signs in and has no remote state yet).
 - YouTube → flashcards and Excel import are not built yet.
 
-## Switching the real AI tutor on
+## Real backend (Supabase + AI) — owner steps
 
-`functions/api/tutor.js` already calls an OpenAI-compatible
-chat-completions API. In Cloudflare Pages → Settings →
-Environment variables (Production), add:
+Code is done; only account/key steps remain. **Never paste secret keys
+into chat or git.** The Supabase **anon/publishable** key is public by
+design (row-level security protects the data); the **service_role**
+key and the AI key are secrets and live only in dashboards.
 
-- `AI_API_KEY` — your provider key (**secret: dashboard only, never in git/chat**)
-- `AI_MODEL` — optional, defaults to `gpt-4o-mini`
-- `AI_BASE_URL` — optional, defaults to `https://api.openai.com/v1`
+1. **Create the Supabase project** at supabase.com (free tier is fine;
+   pick a region near the UK, e.g. London/`eu-west-2`). Save the
+   database password in a password manager — it is not needed by the site.
+2. **Run the schema:** Dashboard → SQL Editor → paste all of
+   `supabase/schema.sql` → Run. It creates `profiles` + `user_state`,
+   enables RLS (own-row-only policies), a signup trigger that creates
+   the profile/state rows, and a `leaderboard` view exposing only
+   display name + XP to signed-in users. Safe to re-run.
+3. **Auth URLs:** Dashboard → Authentication → URL Configuration:
+   - Site URL: `https://revise-ai-4sc.pages.dev` (change to
+     `https://reviseaii.co.uk` at domain move)
+   - Redirect URLs: add `https://revise-ai-4sc.pages.dev/auth?mode=login`
+     and, for later, `https://reviseaii.co.uk/auth?mode=login`
+     (password-reset and confirmation emails land there).
+4. **Email confirmation:** Authentication → Providers → Email.
+   Recommendation: **keep "Confirm email" ON** for real students
+   (stops fake signups); the UI already handles it ("Check your email
+   to confirm your account, then log in."). Turn it off only for a
+   quick private test, then back on. Note Supabase's built-in email
+   sender is rate-limited and can land in spam — set up custom SMTP
+   (e.g. Resend) before inviting real users.
+5. **Cloudflare env vars:** Pages project `revise-ai` → Settings →
+   Environment variables (Production), add:
+   - `SUPABASE_URL` — Project URL from Supabase Settings → API
+     (`https://<project-ref>.supabase.co`)
+   - `SUPABASE_ANON_KEY` — the **anon / publishable** key from the
+     same page (**not** service_role)
+   - `AI_API_KEY` — AI provider key (secret, dashboard only)
+   - `AI_MODEL` — optional, defaults to `gpt-4o-mini`
+   - `AI_BASE_URL` — optional, defaults to `https://api.openai.com/v1`
+     (any OpenAI-compatible provider works)
+6. **Redeploy** the Pages project (env vars apply on next deployment),
+   then test: sign up → confirm email → log in → earn XP → log in on
+   another browser and check XP/decks/course followed you; check the
+   leaderboard shows real names; ask the tutor a subject question.
 
-Redeploy. Without the key the endpoint returns a clear
-"not configured" 501 and the UI falls back to the demo brain.
-Add rate limiting / per-user quotas before publicising it — every
-call costs money.
+How it works: the browser fetches `/api/config` (public values only),
+talks to Supabase Auth/PostgREST directly with the user's JWT, caches
+state locally for offline use, and debounce-syncs profile + app-state
+JSON to Postgres. The AI key never reaches the browser; `/api/tutor`
+validates input sizes, grounds answers in subject-notes snippets the
+frontend sends, times out at 25s, and soft-rate-limits per IP
+(best-effort, in-memory). **Every AI call costs money:** set a hard
+spend cap with the AI provider, and add a Cloudflare WAF rate-limiting
+rule on `/api/tutor` (e.g. 20 requests / 10 min / IP) before
+publicising. Watch Supabase free-tier limits (DB size, auth emails,
+bandwidth) as users grow.
 
 ## Next steps
 
-1. Approve v3 look/feel against the live site at mobile and desktop widths.
-2. Create the GitHub repo + Cloudflare Pages staging deploy.
-3. Supabase project: auth + data tables; swap the localStorage layer
-   in `app.js` (`users()`, `data()`, `saveData()`) for Supabase calls.
-4. AI key in Cloudflare; wire flashcard generation + marking to it.
-5. Legal pages (privacy/terms) — the original had none.
-6. Domain move: Cloudflare zone + nameservers, attach custom domains,
-   verify, then retire the Lovable/Netlify original.
+1. Owner: Supabase project + schema + Cloudflare env vars (above),
+   then end-to-end test on staging.
+2. Verify desktop and light-theme against the original.
+3. Optional: test account on the original to match the inside app.
+4. Legal pages (privacy/terms) — the original had none; needed before
+   real student data (UK GDPR: minors' data, retention, deletion).
+5. Domain move (only on approval): Cloudflare zone + nameservers,
+   attach custom domains, update Supabase Site/Redirect URLs, verify,
+   then retire the Netlify original.
