@@ -3058,8 +3058,8 @@ function mountFlipCards(zone, d, opts) {
     let graded = false;
     const grade = known => {
       if (graded) return; graded = true;
-      cardEl.classList.add(known ? 'rb-throw-r' : 'rb-throw-l');
-      const advance = () => {
+      cardEl.classList.add(known ? 'rb-grade-good' : 'rb-grade-bad');
+      const advance = () => { try {
         if (c.item) {
           recordOutcome(d, course, c.item.outcomeKind, c.item.outcomeText,
             c.item.topic, known, {});
@@ -3077,9 +3077,10 @@ function mountFlipCards(zone, d, opts) {
           if (!still.includes(c)) still.push(c);
         }
         saveData(d);
+        } catch (err) { /* never strand the student on a graded card */ }
         idx++; flipped = false; draw();
       };
-      if (reducedMotion()) advance(); else setTimeout(advance, 230);
+      if (reducedMotion()) advance(); else setTimeout(advance, 180);
     };
     const flip = () => {
       flipped = !flipped;

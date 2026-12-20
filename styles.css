@@ -912,8 +912,9 @@ html[data-theme="dark"] .rb-tab-pill{background:rgba(48,196,94,.18)}
 .rb-face-back{transform:rotateY(180deg)}
 .rb-flip.rb-swipe-know .rb-face{border-color:var(--primary)}
 .rb-flip.rb-swipe-learn .rb-face{border-color:var(--red)}
-.rb-flip.rb-throw-r{transform:translateX(110%) rotate(7deg);opacity:0}
-.rb-flip.rb-throw-l{transform:translateX(-110%) rotate(-7deg);opacity:0}
+.rb-flip.rb-throw-r,.rb-flip.rb-grade-good{transform:scale(.97);opacity:.35;border-radius:18px;box-shadow:0 0 0 2px var(--primary)}
+.rb-flip.rb-throw-l,.rb-flip.rb-grade-bad{transform:scale(.97);opacity:.35;border-radius:18px;box-shadow:0 0 0 2px var(--red)}
+html,body{overflow-x:hidden}
 .rb-grade{transition:transform .12s var(--rb-press),background-color .25s ease,color .25s ease}
 .rb-grade-hit{transform:scale(1.06)}
 /* 6. Quiz reveal + feedback */
