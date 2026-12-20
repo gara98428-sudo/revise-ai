@@ -13,22 +13,238 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
 function theme() { return document.documentElement.dataset.theme || 'light'; }
 const sunIcon = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
 const moonIcon = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
-function toggleTheme() {
-  const next = theme() === 'dark' ? 'light' : 'dark';
+function applyTheme(next) {
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem('reviseai-theme', next); } catch (e) {}
   document.querySelectorAll('[data-theme-btn]').forEach(b => { b.innerHTML = next === 'dark' ? sunIcon : moonIcon; });
 }
+/* Item 18: dark-mode wipe from the toggle (View Transitions), instant
+   fallback / reduced-motion. Item 19: toggle squash on the button. */
+function toggleTheme(btn) {
+  const next = theme() === 'dark' ? 'light' : 'dark';
+  if (btn) { btn.classList.remove('squash'); void btn.offsetWidth; btn.classList.add('squash'); }
+  if (!reducedMotion() && document.startViewTransition) {
+    if (btn) {
+      const r = btn.getBoundingClientRect();
+      document.documentElement.style.setProperty('--wipe-x', (r.left + r.width / 2) + 'px');
+      document.documentElement.style.setProperty('--wipe-y', (r.top + r.height / 2) + 'px');
+    }
+    document.startViewTransition(() => applyTheme(next));
+  } else applyTheme(next);
+}
 const themeBtn = () =>
   `<button class="icon-btn" data-theme-btn aria-label="Toggle theme" title="Toggle theme">${theme() === 'dark' ? sunIcon : moonIcon}</button>`;
 
-/* ---------------- toasts ---------------- */
-function toast(msg, kind) {
+/* ---------------- toasts (item 13: stack, cap 3, tap/swipe dismiss) ---------------- */
+function restackToasts() {
+  const box = $('#toasts'); if (!box) return;
+  const items = [...box.children];
+  items.forEach((t, i) => {
+    const depth = items.length - 1 - i; // 0 = newest (front)
+    t.style.transform = 'translateY(' + (-depth * 8) + 'px) scale(' + (1 - depth * 0.04) + ')';
+    t.style.opacity = depth > 2 ? '0' : String(1 - depth * 0.18);
+    t.style.zIndex = String(10 - depth);
+  });
+}
+function dismissToast(t) {
+  if (!t || !t.isConnected) return;
+  t.classList.add('toast-out');
+  setTimeout(() => { t.remove(); restackToasts(); }, reducedMotion() ? 0 : 180);
+}
+/* opts: { actionLabel, onAction, duration } — used for delete-undo (item 14). */
+function toast(msg, kind, opts) {
+  opts = opts || {};
+  const box = $('#toasts'); if (!box) return;
+  while (box.children.length >= 3) box.firstElementChild.remove();
   const t = document.createElement('div');
   t.className = 'toast' + (kind ? ' ' + kind : '');
-  t.textContent = msg;
-  $('#toasts').appendChild(t);
-  setTimeout(() => t.remove(), 4200);
+  t.setAttribute('role', 'status');
+  const span = document.createElement('span');
+  span.textContent = msg;
+  t.appendChild(span);
+  if (opts.actionLabel && opts.onAction) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'toast-action'; b.textContent = opts.actionLabel;
+    b.onclick = e => { e.stopPropagation(); dismissToast(t); opts.onAction(); };
+    t.appendChild(b);
+  }
+  box.appendChild(t);
+  restackToasts();
+  const timer = setTimeout(() => dismissToast(t), opts.duration || 4200);
+  t.addEventListener('click', () => { clearTimeout(timer); dismissToast(t); });
+  /* swipe sideways to dismiss; vertical scroll untouched */
+  let sx = 0, sy = 0, dragging = false;
+  t.addEventListener('pointerdown', e => { sx = e.clientX; sy = e.clientY; dragging = false; });
+  t.addEventListener('pointermove', e => {
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (!dragging && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4) dragging = true;
+    if (dragging) { t.style.transition = 'none'; t.style.transform = 'translateX(' + dx + 'px)'; t.style.opacity = String(Math.max(0.25, 1 - Math.abs(dx) / 220)); }
+  });
+  t.addEventListener('pointerup', e => {
+    if (!dragging) return;
+    t.style.transition = '';
+    if (Math.abs(e.clientX - sx) > 70) { clearTimeout(timer); dismissToast(t); }
+    else restackToasts();
+    dragging = false;
+  });
+}
+
+/* ---------------- UI/UX Tier 2 helpers ---------------- */
+/* Item 14: collapse a row/card away, then run cb (the actual delete). */
+function collapseThen(el, cb) {
+  if (!el || reducedMotion()) { cb(); return; }
+  el.style.pointerEvents = 'none';
+  el.style.height = el.offsetHeight + 'px';
+  el.style.overflow = 'hidden';
+  requestAnimationFrame(() => {
+    el.classList.add('collapsing');
+    el.style.height = '0px';
+    el.style.opacity = '0';
+    el.style.paddingTop = '0'; el.style.paddingBottom = '0';
+    el.style.marginTop = '0'; el.style.marginBottom = '0';
+  });
+  setTimeout(cb, 300);
+}
+/* Item 15: swipe-to-reveal actions. Markup:
+   .swipe-wrap > .swipe-actions (buttons) + .swipe-front (the row).
+   Horizontal intent only, so vertical scrolling is never hijacked.
+   Visible buttons stay in the row — swipe is a shortcut, not the only route. */
+function attachSwipe(wrap) {
+  const front = wrap.querySelector('.swipe-front');
+  const actions = wrap.querySelector('.swipe-actions');
+  if (!front || !actions) return;
+  const width = () => actions.offsetWidth || 160;
+  let sx = 0, sy = 0, base = 0, mode = null, moved = false;
+  front.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    sx = e.clientX; sy = e.clientY; mode = null; moved = false;
+    base = wrap.classList.contains('swipe-open') ? -width() : 0;
+  });
+  front.addEventListener('pointermove', e => {
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (!mode) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      mode = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'h' : 'v';
+      if (mode === 'h') { front.style.transition = 'none'; try { front.setPointerCapture(e.pointerId); } catch (err) {} }
+    }
+    if (mode !== 'h') return;
+    moved = true;
+    const x = Math.max(-width(), Math.min(0, base + dx));
+    front.style.transform = 'translateX(' + x + 'px)';
+  });
+  const end = e => {
+    if (mode !== 'h') return;
+    front.style.transition = '';
+    const x = Math.max(-width(), Math.min(0, base + (e.clientX - sx)));
+    const open = x < -width() * 0.4;
+    wrap.classList.toggle('swipe-open', open);
+    front.style.transform = open ? 'translateX(' + (-width()) + 'px)' : '';
+    if (moved) { // swallow the click that follows a swipe
+      const stop = ev => { ev.preventDefault(); ev.stopPropagation(); };
+      front.addEventListener('click', stop, { capture: true, once: true });
+      setTimeout(() => front.removeEventListener('click', stop, { capture: true }), 350);
+    }
+    mode = null;
+  };
+  front.addEventListener('pointerup', end);
+  front.addEventListener('pointercancel', end);
+}
+function attachSwipes(root) { (root || document).querySelectorAll('.swipe-wrap').forEach(attachSwipe); }
+/* Item 16: drag a bottom sheet down to dismiss, spring settle on release. */
+function attachSheetDrag(sheet, onClose) {
+  const handle = sheet.querySelector('.sheet-handle') || sheet;
+  let sy = 0, dy = 0, dragging = false;
+  handle.addEventListener('pointerdown', e => {
+    sy = e.clientY; dy = 0; dragging = true;
+    sheet.style.transition = 'none';
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  handle.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    dy = Math.max(0, e.clientY - sy);
+    sheet.style.transform = 'translateY(' + dy + 'px)';
+  });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    sheet.style.transition = '';
+    sheet.style.transform = '';
+    if (dy > 90) onClose();
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+}
+/* Item 24: drag-lift reorder via a handle. onReorder(newIndexOrder) receives
+   the data-index values in their new DOM order; caller persists + redraws.
+   Up/down buttons beside the handle give the keyboard route. */
+function attachDragReorder(listEl, itemSel, handleSel, onReorder) {
+  if (!listEl) return;
+  listEl.querySelectorAll(handleSel).forEach(handle => {
+    handle.addEventListener('pointerdown', e => {
+      const item = handle.closest(itemSel);
+      if (!item) return;
+      e.preventDefault();
+      const items = () => [...listEl.querySelectorAll(':scope > ' + itemSel)];
+      let startY = e.clientY;
+      let lastY = startY;
+      item.classList.add('drag-lift');
+      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+      const move = ev => {
+        lastY = ev.clientY;
+        const apply = () => {
+          item.style.transform = 'translateY(' + (lastY - startY) + 'px) rotate(1.2deg)';
+        };
+        apply();
+        const sibs = items().filter(x => x !== item);
+        for (const sib of sibs) {
+          const r = sib.getBoundingClientRect();
+          const mid = r.top + r.height / 2;
+          const mine = item.getBoundingClientRect();
+          let target = null;
+          if (lastY < mid && mine.top < r.top && item.nextSibling !== sib) target = sib;
+          if (lastY > mid && mine.bottom > r.bottom && sib.nextSibling !== item) target = sib.nextSibling;
+          if (target !== null || (lastY > mid && mine.bottom > r.bottom && !sib.nextSibling)) {
+            const beforeTop = item.offsetTop;
+            listEl.insertBefore(item, target);
+            startY += item.offsetTop - beforeTop; // compensate layout shift
+            apply();
+            break;
+          }
+        }
+      };
+      const up = () => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+        handle.removeEventListener('pointercancel', up);
+        item.classList.remove('drag-lift');
+        item.style.transform = '';
+        onReorder(items().map(x => Number(x.dataset.index)));
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+      handle.addEventListener('pointercancel', up);
+    });
+  });
+}
+/* Item 21: sliding underline under the active tab/chip in a container. */
+function mountUnderline(container) {
+  if (!container || container.querySelector('.tab-underline')) return;
+  container.classList.add('tabbar');
+  const bar = document.createElement('span');
+  bar.className = 'tab-underline';
+  bar.setAttribute('aria-hidden', 'true');
+  container.appendChild(bar);
+  const place = () => {
+    const active = container.querySelector('.chip.active');
+    if (!active || !container.isConnected) { bar.style.opacity = '0'; return; }
+    bar.style.opacity = '1';
+    bar.style.left = active.offsetLeft + 'px';
+    bar.style.top = (active.offsetTop + active.offsetHeight + 3) + 'px';
+    bar.style.width = active.offsetWidth + 'px';
+  };
+  container.addEventListener('click', () => setTimeout(place, 0));
+  requestAnimationFrame(place);
+  setTimeout(place, 350);
 }
 
 /* ---------------- UI/UX Tier 1 helpers ---------------- */
@@ -220,12 +436,18 @@ function mountCoursePicker(el, d, onChange) {
   el.innerHTML = loadingHTML('subjects');
   loadCatalog().then(catalog => {
     let course = currentCourse(d, catalog);
+    let sheetOpen = false; // item 16: picker becomes a bottom sheet on phones
     function draw() {
       const levels = [...new Set(catalog.map(c => c.level))];
       const boards = [...new Map(catalog.filter(c => c.level === course.level)
         .map(c => [c.board, c.boardLabel])).entries()];
       const subjects = catalog.filter(c => c.level === course.level && c.board === course.board);
-      el.innerHTML = `<div class="card"><h2>Your subject</h2>
+      el.innerHTML = `<div class="card picker-card ${sheetOpen ? 'sheet-open' : ''}">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <h2>Your subject</h2>
+        <p class="picker-summary small">${esc(courseLabel(course))}</p>
+        <p class="picker-open-row"><button type="button" class="btn btn-ghost btn-sm" data-picker-open>Change subject</button></p>
+        <div class="picker-fields">
         <label>Level</label><select data-cp="level">${levels.map(l =>
           `<option ${l === course.level ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <label>Exam board</label><select data-cp="board">${boards.map(([b, label]) =>
@@ -234,7 +456,21 @@ function mountCoursePicker(el, d, onChange) {
           `<option value="${c.slug}" ${c.slug === course.slug ? 'selected' : ''}>${esc(c.subject)}${c.specCode ? ' (' + esc(c.specCode) + ')' : ''}</option>`).join('')}</select>
         <p class="small mt">${course.counts.flashcards} flashcards · ${course.counts.questions} questions ·
           ${course.counts.subtopics} lesson topics · ${course.counts.glossary} glossary terms</p>
-        ${suiteNote(course)}</div>`;
+        ${suiteNote(course)}
+        <p class="picker-close-row mt"><button type="button" class="btn btn-green btn-sm" data-picker-close>Done</button></p>
+        </div></div>`;
+      const card = el.querySelector('.picker-card');
+      const openBtn = el.querySelector('[data-picker-open]');
+      if (openBtn) openBtn.onclick = () => {
+        sheetOpen = true;
+        /* item 20: grow from the tapped button */
+        const r = openBtn.getBoundingClientRect();
+        card.style.transformOrigin = (r.left + r.width / 2) + 'px ' + (window.innerHeight - r.top) + 'px';
+        draw();
+      };
+      const closeBtn = el.querySelector('[data-picker-close]');
+      if (closeBtn) closeBtn.onclick = () => { sheetOpen = false; draw(); };
+      if (sheetOpen && card) attachSheetDrag(card, () => { sheetOpen = false; draw(); });
       el.querySelectorAll('[data-cp]').forEach(sel => sel.onchange = () => {
         const level = el.querySelector('[data-cp="level"]').value;
         let board = el.querySelector('[data-cp="board"]').value;
@@ -274,7 +510,7 @@ document.addEventListener('click', e => {
   const a = e.target.closest('[data-link]');
   if (a) { e.preventDefault(); go(a.getAttribute('href')); }
   const tb = e.target.closest('[data-theme-btn]');
-  if (tb) toggleTheme();
+  if (tb) toggleTheme(tb);
 });
 window.addEventListener('popstate', render);
 
@@ -339,19 +575,19 @@ function viewLanding() {
       <h2>Everything you need, in <span class="green">one place</span></h2>
       <p class="lede">Four core tools. No setup. Start in seconds.</p>
       <div class="grid4">
-        ${features.map(f => `<article class="card feature"><div class="tile ${f[0]}">${f[1]}</div><h3>${f[2]}</h3><p>${f[3]}</p></article>`).join('')}
+        ${features.map(f => `<article class="card feature reveal"><div class="tile ${f[0]}">${f[1]}</div><h3>${f[2]}</h3><p>${f[3]}</p></article>`).join('')}
       </div>
     </section>
     <section class="block">
       <h2>Free for <span class="green">every student.</span> Forever.</h2>
       <p class="lede">No plans, no paywalls, no upgrades. Every tool is unlocked from day one.</p>
-      <div class="card free-card">
+      <div class="card free-card reveal">
         <ul class="free-list">${free.map(f => `<li><span class="check">${ICONS.check}</span>${esc(f)}</li>`).join('')}</ul>
         <div class="free-cta"><a class="btn btn-grad btn-lg" href="${signup}" data-link>Start revising — it's free</a></div>
       </div>
     </section>
     <section class="block closing">
-      <div class="closing-card">
+      <div class="closing-card reveal">
         <h2>Plan smarter. Revise faster. Achieve more.</h2>
         <p>Join the students who plan, practise, and pass with ReviseAI.</p>
         <a class="btn btn-yellow btn-xl" href="${signup}" data-link>Get started — it's free</a>
@@ -359,6 +595,25 @@ function viewLanding() {
     </section>
     <footer>ReviseAI — Plan smarter. Revise faster. Achieve more. © 2026</footer>
   </div>`;
+  /* Item 22: scroll-reveal stagger, landing only, once. Content is visible
+     by default; the hidden state is only added by JS when IO exists and
+     motion is allowed, so no-JS / reduced-motion never hides anything. */
+  const revealEls = [...app.querySelectorAll('.reveal')];
+  if (reducedMotion() || !('IntersectionObserver' in window)) {
+    revealEls.forEach(el => el.classList.add('in-view'));
+  } else {
+    app.classList.add('reveal-init');
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(en => {
+        if (!en.isIntersecting) return;
+        const sibs = [...en.target.parentElement.querySelectorAll(':scope > .reveal')];
+        en.target.style.transitionDelay = (Math.max(0, sibs.indexOf(en.target)) * 90) + 'ms';
+        en.target.classList.add('in-view');
+        io.unobserve(en.target);
+      });
+    }, { threshold: 0.15 });
+    revealEls.forEach(el => io.observe(el));
+  }
 }
 
 /* ---------------- auth ---------------- */
@@ -752,18 +1007,29 @@ function viewApp(path) {
         <span style="font-size:19px">☰</span>More</button>
     </nav>
     <div class="more-sheet" id="more-sheet" hidden role="menu" aria-label="More">
+      <div class="sheet-handle" aria-hidden="true"></div>
       ${MORE_NAV.map(n => `<a href="${n[0]}" data-link role="menuitem" class="${path === n[0] ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
       <button type="button" class="more-logout" id="logout-more">🚪 Log out</button>
     </div>
   </div>`;
   mountSearch(app, d);
   const sheet = $('#more-sheet'), moreBtn = $('#more-btn');
+  const closeSheet = () => {
+    sheet.hidden = true;
+    sheet.classList.remove('open');
+    moreBtn.setAttribute('aria-expanded', 'false');
+  };
   moreBtn.onclick = () => {
     const open = sheet.hidden;
-    sheet.hidden = !open;
-    moreBtn.setAttribute('aria-expanded', open);
-    if (open) sheet.classList.add('open'); else sheet.classList.remove('open');
+    if (!open) { closeSheet(); return; }
+    sheet.hidden = false;
+    moreBtn.setAttribute('aria-expanded', 'true');
+    /* item 20: grow out of the More button; item 16: spring settle */
+    const br = moreBtn.getBoundingClientRect(), sr = sheet.getBoundingClientRect();
+    sheet.style.transformOrigin = (br.left + br.width / 2 - sr.left) + 'px ' + (br.top - sr.top) + 'px';
+    sheet.classList.remove('open'); void sheet.offsetWidth; sheet.classList.add('open');
   };
+  attachSheetDrag(sheet, closeSheet);
   sheet.querySelectorAll('a').forEach(a => a.onclick = () => { sheet.hidden = true; });
   const lo = $('#logout');
   if (lo) lo.onclick = logout;
@@ -914,26 +1180,86 @@ function viewPlanner(main, d) {
     <div id="exam-list" class="mt"></div>`;
   mountCoursePicker($('#planner-picker'), d, c => { course = c; });
   function drawList() {
-    $('#exam-list').innerHTML = d.exams.length ? d.exams.map((x, xi) => {
+    const listEl = $('#exam-list');
+    if (!listEl) return;
+    listEl.innerHTML = d.exams.length ? d.exams.map((x, xi) => {
       const left = Math.max(0, Math.ceil((new Date(x.date) - Date.now()) / 864e5));
-      return `<div class="card mt"><h2>${esc(x.subject)} <span class="badge">${esc(x.level)}</span>
+      return `<div class="card mt exam-card" data-exam="${xi}"><h2>${esc(x.subject)} <span class="badge">${esc(x.level)}</span>
         <span class="badge amber">${left} days left</span></h2>
         <p class="small">Exam date: ${esc(x.date)} · ${x.perWeek} sessions/week</p>
-        ${x.plan.map((s, si) => `<div class="row"><span><input type="checkbox" data-done="${xi}:${si}" ${s.done ? 'checked' : ''}
-          style="width:auto;margin-right:9px"><strong style="color:var(--heading)">${esc(s.topic)}</strong>
-          <br><span class="small">${esc(s.when)} · ${s.mins} mins</span></span>
-          ${s.done ? '<span class="badge">Done +20 XP</span>' : ''}</div>`).join('')}
+        <div class="session-list" data-exam-list="${xi}">
+        ${x.plan.map((s, si) => `<div class="swipe-wrap session-wrap" data-index="${si}">
+          <div class="swipe-actions">
+            <button type="button" class="swipe-act act-done" data-swipe-done="${xi}:${si}">${s.done ? 'Undo' : 'Done'}</button>
+            <button type="button" class="swipe-act act-del" data-del-session="${xi}:${si}">Delete</button>
+          </div>
+          <div class="row swipe-front"><span><input type="checkbox" class="toggle-check" data-done="${xi}:${si}" ${s.done ? 'checked' : ''}
+            style="width:auto;margin-right:9px" aria-label="Mark session done"><strong style="color:var(--heading)">${esc(s.topic)}</strong>
+            <br><span class="small">${esc(s.when)} · ${s.mins} mins</span></span>
+            <span class="row-tools">${s.done ? '<span class="badge">Done +20 XP</span>' : ''}
+            <button type="button" class="mini-btn" data-move-session="${xi}:${si}:-1" aria-label="Move session up" ${si === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="mini-btn" data-move-session="${xi}:${si}:1" aria-label="Move session down" ${si === x.plan.length - 1 ? 'disabled' : ''}>↓</button>
+            <button type="button" class="mini-btn drag-handle" aria-label="Drag to reorder session" title="Drag to reorder">⠿</button>
+            <button type="button" class="mini-btn" data-del-session="${xi}:${si}" aria-label="Delete session">✕</button></span></div>
+        </div>`).join('')}
+        </div>
         <p class="btn-row"><button class="btn btn-ghost btn-sm" data-del="${xi}">Delete exam</button></p></div>`;
     }).join('') : '<div class="card empty">No exams yet — add your first one above.</div>';
+    attachSwipes(listEl);
+    const toggleDone = (xi, si, checked) => {
+      const sess = d.exams[xi] && d.exams[xi].plan[si];
+      if (!sess) return;
+      if (checked && !sess.done) { sess.done = true; addXP(d, 20); toast('+20 XP — session done! 🎉', 'success'); }
+      if (!checked) sess.done = false;
+      saveData(d); drawList();
+    };
     main.querySelectorAll('[data-done]').forEach(cb => cb.onchange = () => {
       const [xi, si] = cb.dataset.done.split(':').map(Number);
-      const sess = d.exams[xi].plan[si];
-      if (cb.checked && !sess.done) { sess.done = true; addXP(d, 20); toast('+20 XP — session done! 🎉', 'success'); }
-      if (!cb.checked) sess.done = false;
-      saveData(d); drawList();
+      toggleDone(xi, si, cb.checked);
+    });
+    main.querySelectorAll('[data-swipe-done]').forEach(b => b.onclick = () => {
+      const [xi, si] = b.dataset.swipeDone.split(':').map(Number);
+      toggleDone(xi, si, !(d.exams[xi] && d.exams[xi].plan[si] && d.exams[xi].plan[si].done));
+    });
+    /* items 14+15: delete session/exam collapses away, undo restores */
+    main.querySelectorAll('[data-del-session]').forEach(b => b.onclick = () => {
+      const [xi, si] = b.dataset.delSession.split(':').map(Number);
+      const wrap = b.closest('.session-wrap');
+      collapseThen(wrap, () => {
+        if (!d.exams[xi]) return;
+        const removed = d.exams[xi].plan.splice(si, 1)[0];
+        saveData(d); drawList();
+        toast('Session deleted.', null, { actionLabel: 'Undo', duration: 6000, onAction: () => {
+          if (d.exams[xi]) { d.exams[xi].plan.splice(si, 0, removed); saveData(d); drawList(); }
+        } });
+      });
     });
     main.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
-      d.exams.splice(Number(b.dataset.del), 1); saveData(d); drawList(); toast('Exam deleted.');
+      const xi = Number(b.dataset.del);
+      collapseThen(b.closest('.exam-card'), () => {
+        const removed = d.exams.splice(xi, 1)[0];
+        saveData(d); drawList();
+        toast('Exam deleted.', null, { actionLabel: 'Undo', duration: 6000, onAction: () => {
+          d.exams.splice(xi, 0, removed); saveData(d); drawList();
+        } });
+      });
+    });
+    /* item 24: drag-lift + up/down reorder, order persists in the state blob */
+    main.querySelectorAll('[data-move-session]').forEach(b => b.onclick = () => {
+      const [xi, si, dir] = b.dataset.moveSession.split(':').map(Number);
+      const plan = d.exams[xi] && d.exams[xi].plan;
+      if (!plan || !plan[si + dir]) return;
+      [plan[si], plan[si + dir]] = [plan[si + dir], plan[si]];
+      saveData(d); drawList();
+    });
+    listEl.querySelectorAll('.session-list').forEach(sl => {
+      const xi = Number(sl.dataset.examList);
+      attachDragReorder(sl, '.session-wrap', '.drag-handle', order => {
+        const plan = d.exams[xi] && d.exams[xi].plan;
+        if (!plan || order.length !== plan.length) { drawList(); return; }
+        d.exams[xi].plan = order.map(i => plan[i]);
+        saveData(d); drawList();
+      });
     });
   }
   drawList();
@@ -1013,21 +1339,63 @@ function viewFlashcards(main, d) {
     <div class="card mt"><h2>Your decks</h2><div id="deck-list"></div></div>`;
 
   function drawDecks() {
-    $('#deck-list').innerHTML = d.decks.length ? d.decks.map((x, i) => {
+    const listEl = $('#deck-list');
+    if (!listEl) return;
+    listEl.innerHTML = d.decks.length ? d.decks.map((x, i) => {
       const known = x.cards.filter(c => c.known === true).length;
-      return `<div class="row"><span><strong style="color:var(--heading)">${esc(x.title)}</strong><br>
-        <span class="small">${x.cards.length} cards · ${known} known</span></span>
-        <span><button class="btn btn-green btn-sm" data-study="${i}">Study</button>
-        <button class="btn btn-ghost btn-sm" data-del-deck="${i}">Delete</button></span></div>`;
+      return `<div class="swipe-wrap deck-wrap" data-index="${i}">
+        <div class="swipe-actions">
+          <button type="button" class="swipe-act act-done" data-study="${i}">Study</button>
+          <button type="button" class="swipe-act act-rename" data-rename-deck="${i}">Rename</button>
+          <button type="button" class="swipe-act act-del" data-del-deck="${i}">Delete</button>
+        </div>
+        <div class="row swipe-front"><span><strong style="color:var(--heading)">${esc(x.title)}</strong><br>
+          <span class="small">${x.cards.length} cards · ${known} known</span></span>
+          <span class="row-tools"><button class="btn btn-green btn-sm" data-study="${i}">Study</button>
+          <button class="btn btn-ghost btn-sm" data-rename-deck="${i}">Rename</button>
+          <button class="btn btn-ghost btn-sm" data-del-deck="${i}">Delete</button>
+          <button type="button" class="mini-btn" data-move-deck="${i}:-1" aria-label="Move deck up" ${i === 0 ? 'disabled' : ''}>↑</button>
+          <button type="button" class="mini-btn" data-move-deck="${i}:1" aria-label="Move deck down" ${i === d.decks.length - 1 ? 'disabled' : ''}>↓</button>
+          <button type="button" class="mini-btn drag-handle" aria-label="Drag to reorder deck" title="Drag to reorder">⠿</button></span></div>
+      </div>`;
     }).join('') : '<p>No decks yet — create one from your notes.</p>';
+    attachSwipes(listEl);
     main.querySelectorAll('[data-study]').forEach(b => b.onclick = () => {
       study = { deck: d.decks[Number(b.dataset.study)], idx: 0, flipped: false };
+      if (!study.deck) return;
       trackActivity(d, 'deck', 'Flashcards — ' + study.deck.title, '/app/flashcards', {});
       setPref(d, 'lastDeck', study.deck.title);
       drawStudy(); $('#fc-zone').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
     });
+    main.querySelectorAll('[data-rename-deck]').forEach(b => b.onclick = () => {
+      const deck = d.decks[Number(b.dataset.renameDeck)];
+      if (!deck) return;
+      const name = prompt('Rename deck', deck.title);
+      if (name && name.trim()) { deck.title = name.trim(); saveData(d); drawDecks(); toast('Deck renamed ✓', 'success'); }
+    });
+    /* item 14: collapse away + undo */
     main.querySelectorAll('[data-del-deck]').forEach(b => b.onclick = () => {
-      d.decks.splice(Number(b.dataset.delDeck), 1); saveData(d); drawDecks(); toast('Deck deleted.');
+      const i = Number(b.dataset.delDeck);
+      collapseThen(b.closest('.deck-wrap'), () => {
+        const removed = d.decks.splice(i, 1)[0];
+        if (study && study.deck === removed) { study = null; drawStudy(); }
+        saveData(d); drawDecks();
+        toast('Deck deleted.', null, { actionLabel: 'Undo', duration: 6000, onAction: () => {
+          d.decks.splice(i, 0, removed); saveData(d); drawDecks();
+        } });
+      });
+    });
+    /* item 24: drag-lift + up/down reorder, persisted in the state blob */
+    main.querySelectorAll('[data-move-deck]').forEach(b => b.onclick = () => {
+      const [i, dir] = b.dataset.moveDeck.split(':').map(Number);
+      if (!d.decks[i + dir]) return;
+      [d.decks[i], d.decks[i + dir]] = [d.decks[i + dir], d.decks[i]];
+      saveData(d); drawDecks();
+    });
+    attachDragReorder(listEl, '.deck-wrap', '.drag-handle', order => {
+      if (order.length !== d.decks.length) { drawDecks(); return; }
+      d.decks = order.map(i => d.decks[i]);
+      saveData(d); drawDecks();
     });
   }
   function drawStudy() {
@@ -1108,6 +1476,7 @@ function viewFlashcards(main, d) {
         $('#fc-topics').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === ch));
         setPref(d, 'fcTopic', fcTopic);
       });
+      mountUnderline($('#fc-topics'));
       $('#fc-start').onclick = () => {
         const topic = fcTopic;
         const pool = topic ? core.flashcards.filter(c => c.topic === topic) : core.flashcards;
@@ -1338,6 +1707,7 @@ function viewTutor(main, d) {
     $('#t-label').textContent = m === 'ask' ? 'Your question' : 'Paste your answer to be marked';
     $('#t-input').placeholder = m === 'ask' ? 'e.g. Explain quadratic equations simply' : 'Paste your paragraph or essay answer here…';
   };
+  mountUnderline($('#mode-ask').closest('.chips'));
   $('#mode-ask').onclick = () => { setMode('ask'); setPref(d, 'tutorMode', 'ask'); };
   $('#mode-mark').onclick = () => { setMode('mark'); setPref(d, 'tutorMode', 'mark'); };
   setMode(mode);
@@ -1438,6 +1808,7 @@ function viewQuizzes(main, d) {
           el.querySelectorAll('[data-qtopic]').forEach(x => x.classList.toggle('active', x === ch));
           setPref(d, 'quizTopic', ch.dataset.qtopic);
         });
+        mountUnderline(el.querySelector('.chips'));
       }).catch(() => {});
       const startWith = wrongOnly => {
         zone.innerHTML = loadingHTML('questions');
@@ -1533,10 +1904,33 @@ function viewFriends(main, u, d) {
         <td>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td><td>${esc(r[0])}${r[2] ? ' (you)' : ''}</td><td>${r[1]}</td></tr>`).join('')}
       </tbody></table>`;
   }
+  /* Item 23: stacked initial avatars of REAL board students only; tap fans
+     them out with names. One student = one avatar, honest empty state. */
+  function avatarStackHTML(rows) {
+    const initials = name => String(name || '?').trim().split(/\s+/).slice(0, 2)
+      .map(w => w[0] || '').join('').toUpperCase() || '?';
+    return `<button type="button" class="avatar-stack" id="avatar-stack"
+      aria-label="${rows.length} student${rows.length === 1 ? '' : 's'} on the board — tap to spread avatars" aria-expanded="false">
+      ${rows.slice(0, 8).map((r, i) =>
+        `<span class="avatar ${r[2] ? 'me' : ''}" style="--i:${i};z-index:${20 - i}" title="${esc(r[0])}${r[2] ? ' (you)' : ''}">${esc(initials(r[0]))}</span>`).join('')}
+      </button>
+      <p class="small avatar-names" id="avatar-names" hidden>${rows.slice(0, 8).map(r => esc(r[0]) + (r[2] ? ' (you)' : '')).join(' · ')}</p>`;
+  }
+  function mountAvatarStack(rows) {
+    const holder = $('#avatar-holder');
+    if (!holder) return;
+    holder.innerHTML = avatarStackHTML(rows);
+    const stack = $('#avatar-stack'), names = $('#avatar-names');
+    if (stack) stack.onclick = () => {
+      const open = stack.classList.toggle('fanned');
+      stack.setAttribute('aria-expanded', open);
+      if (names) names.hidden = !open;
+    };
+  }
   main.innerHTML = `
     ${head('🏆 Friends & leaderboard', 'Friendly competition: climb the board with XP from flashcards, lessons and quizzes.')}
     <div class="grid2">
-      <div class="card"><h2>Leaderboard</h2><div id="board">${boardHTML([[u.name, d.xp, true]])}</div>
+      <div class="card"><h2>Leaderboard</h2><div id="avatar-holder"></div><div id="board">${boardHTML([[u.name, d.xp, true]])}</div>
         <p class="small mt" id="board-note">${backendOn()
           ? 'Just you so far — as more students join ReviseAI and earn XP, they will appear here.'
           : 'Demo mode on this device: only your own XP shows here.'}</p></div>
@@ -1550,6 +1944,7 @@ function viewFriends(main, u, d) {
         <div id="friend-list">${d.friends.length ? d.friends.map(f => `<div class="row"><span>${esc(f)}</span><span class="badge">Friend</span></div>`).join('') : '<p>No friends added yet. Invite a friend to join ReviseAI and compete on XP.</p>'}</div>
       </div>
     </div>`;
+  mountAvatarStack([[u.name, d.xp, true]]);
   if (backendOn()) {
     Backend.leaderboard(20).then(rows => {
       if (!rows || !rows.length || !$('#board')) return;
@@ -1558,6 +1953,7 @@ function viewFriends(main, u, d) {
       if (!real.some(r => r[2])) real.push([u.name, d.xp, true]);
       real.sort((a, b) => b[1] - a[1]);
       $('#board').innerHTML = boardHTML(real);
+      mountAvatarStack(real);
       const note = $('#board-note');
       if (note) note.textContent = real.length > 1
         ? 'Real students, ranked by XP.'
@@ -2329,7 +2725,9 @@ function viewAccount(main, u, d) {
       </div>
       <div class="card"><h2>Log out &amp; delete</h2>
         <p class="btn-row"><button class="btn btn-ghost" id="a-logout">Log out</button></p>
-        <p class="mt"><button class="btn btn-ghost" id="a-delete">Delete my saved data</button></p>
+        <p class="mt"><button class="btn btn-ghost hold-btn" id="a-delete" aria-describedby="a-delete-hint">
+          <span class="hold-fill" aria-hidden="true"></span><span class="hold-label">Hold to delete my saved data</span></button></p>
+        <p class="small" id="a-delete-hint">Press and hold for a second — letting go cancels. You'll still get a final confirmation.</p>
         <p class="small">Deleting removes your saved progress (course, plans, decks, scores,
         wrong answers, criteria ticks, XP and streak) and resets the app.
         Your login account itself (email + password) stays, so you can sign back in —
@@ -2394,7 +2792,39 @@ function viewAccount(main, u, d) {
     toast('Your data download has started ⬇', 'success');
   };
   $('#a-logout').onclick = logout;
-  $('#a-delete').onclick = async () => {
+  /* Item 17: hold-to-confirm (progress fill, release cancels) AND the
+     existing confirm dialog afterwards — stronger, never weaker. */
+  const delBtn = $('#a-delete');
+  let holdTimer = null, holdStart = 0, holdRaf = null;
+  const holdReset = () => {
+    clearTimeout(holdTimer); holdTimer = null;
+    if (holdRaf) cancelAnimationFrame(holdRaf);
+    delBtn.style.setProperty('--hold', '0');
+    delBtn.classList.remove('holding');
+  };
+  const holdBegin = e => {
+    if (e.type === 'keydown' && e.repeat) return;
+    if (e.type === 'keydown' && ![' ', 'Enter'].includes(e.key)) return;
+    if (e.type === 'keydown') e.preventDefault();
+    holdReset();
+    delBtn.classList.add('holding');
+    holdStart = performance.now();
+    const step = now => {
+      const k = Math.min(1, (now - holdStart) / 1100);
+      delBtn.style.setProperty('--hold', String(k));
+      if (k < 1 && delBtn.classList.contains('holding')) holdRaf = requestAnimationFrame(step);
+    };
+    holdRaf = requestAnimationFrame(step);
+    holdTimer = setTimeout(() => { holdReset(); deleteSavedData(); }, 1100);
+  };
+  delBtn.addEventListener('pointerdown', holdBegin);
+  delBtn.addEventListener('pointerup', holdReset);
+  delBtn.addEventListener('pointerleave', holdReset);
+  delBtn.addEventListener('pointercancel', holdReset);
+  delBtn.addEventListener('keydown', holdBegin);
+  delBtn.addEventListener('keyup', holdReset);
+  delBtn.addEventListener('click', e => e.preventDefault()); // hold only, no tap-delete
+  async function deleteSavedData() {
     if (!confirm('Delete all your saved ReviseAI progress? This resets your course, plans, decks, scores, XP and streak. Your login account stays.')) return;
     const fresh = emptyState();
     store.set('reviseai_data_' + u.email, fresh);
@@ -2407,7 +2837,7 @@ function viewAccount(main, u, d) {
       toast('Saved data deleted from this device. Fresh start 🌱', 'success');
     }
     go('/app');
-  };
+  }
 }
 
 /* Set-new-password screen after a Supabase recovery email link. */
