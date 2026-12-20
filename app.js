@@ -713,7 +713,7 @@ function viewAuth() {
       if (!v) { setMsg(el, 'Tell us your name so we can say hello properly.'); return false; }
       setMsg(el, '✓ Looks good', true); return true;
     };
-    const checkEmail = () => {
+    const checkEmailField = () => {
       const el = $('#f-email'), v = el.value.trim();
       if (!v) { setMsg(el, 'Enter your email address.'); return false; }
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(v)) { setMsg(el, 'That email looks incomplete — check for an @ and a domain like gmail.com.'); return false; }
@@ -732,7 +732,7 @@ function viewAuth() {
       setMsg(el, signup ? (v.length >= 10 && /\d/.test(v) ? '✓ Strong password' : '✓ Okay — longer with a number is stronger') : '✓ Ready', true);
       return true;
     };
-    [['#f-name', checkName], ['#f-email', checkEmail], ['#f-pass', checkPass]].forEach(([sel, fn]) => {
+    [['#f-name', checkName], ['#f-email', checkEmailField], ['#f-pass', checkPass]].forEach(([sel, fn]) => {
       const el = $(sel); if (!el) return;
       el.addEventListener('blur', fn);
       el.addEventListener('input', () => { if (el.classList.contains('invalid') || sel === '#f-pass') fn(); });
@@ -760,7 +760,7 @@ function viewAuth() {
     $('#auth-form').onsubmit = async e => {
       e.preventDefault();
       const form = e.target;
-      const checks = [checkEmail(), checkPass()];
+      const checks = [checkEmailField(), checkPass()];
       if (signup) checks.unshift(checkName());
       if (checks.includes(false)) {
         const bad = form.querySelector('input.invalid');
