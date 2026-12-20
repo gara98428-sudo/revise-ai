@@ -612,7 +612,7 @@ function rbLandingFX(){
   if(reducedMotion()) return;
   rbStartLenis();
   if(!rbGsapInit()) return;
-  const tl=gsap.timeline({defaults:{ease:'expo.out'}});
+  const tl=gsap.timeline({defaults:{ease:'expo.out'},onComplete:()=>gsap.set('.hero .pill,.hero .rb-rot-line,.hero .sub,.hero-ctas .btn,.hero .ticks span,.rb-swap',{clearProps:'transform,opacity'})});
   tl.from('.hero .pill',{y:16,opacity:0,duration:.7})
     .from('.hero .rb-rot-line',{y:18,opacity:0,duration:.7},'-=.45')
     .from('.hero .sub',{y:18,opacity:0,duration:.7},'-=.5')
@@ -620,6 +620,7 @@ function rbLandingFX(){
     .from('.hero .ticks span',{y:10,opacity:0,duration:.5,stagger:.06},'-=.4')
     .from('.mascot-zone img',{y:26,opacity:0,scale:.96,duration:.9},'-=.7')
     .from('.rb-swap',{y:30,opacity:0,duration:.8},'-=.65');
+  setTimeout(()=>{document.querySelectorAll('.hero-ctas .btn,.hero .sub,.hero .pill').forEach(el=>{el.style.opacity='';el.style.transform='';});},2500);
   gsap.to('.mascot-zone img',{y:-10,duration:2.6,ease:'sine.inOut',yoyo:true,repeat:-1});
   if(window.ScrollTrigger){
     gsap.to('.mascot-zone',{y:-36,ease:'none',
@@ -996,8 +997,8 @@ function viewLanding() {
     </section>
     <section class="block" style="padding-top:8px" data-effect="CountUp">
       <div class="rb-stats reveal">
-        <div class="rb-stat"><div class="rb-n"><span data-rb-count="203">0</span></div><p>live courses across GCSE, A-level and BTEC</p></div>
-        <div class="rb-stat"><div class="rb-n"><span data-rb-count="3">0</span></div><p>pathways, organised by exam board and subject</p></div>
+        <div class="rb-stat"><div class="rb-n"><span data-rb-count="203">203</span></div><p>live courses across GCSE, A-level and BTEC</p></div>
+        <div class="rb-stat"><div class="rb-n"><span data-rb-count="3">3</span></div><p>pathways, organised by exam board and subject</p></div>
         <div class="rb-stat"><div class="rb-n"><em>Free</em></div><p>everything, for now — no paywalls or caps</p></div>
       </div>
     </section>
