@@ -903,7 +903,7 @@ html[data-theme="dark"] .rb-tab-pill{background:rgba(48,196,94,.18)}
 /* 5. Flashcards: true 3D flip + stack + swipe */
 .rb-flash-stack{position:relative;perspective:1200px}
 .rb-flash-behind{position:absolute;inset:0;transform:translateY(12px) scale(.96);opacity:.55;pointer-events:none}
-.rb-flip{position:relative;z-index:1;cursor:pointer;touch-action:pan-y;
+.rb-flip{position:relative;z-index:1;cursor:pointer;touch-action:pan-y;perspective:1200px;
   transition:transform .38s var(--rb-ios),opacity .25s ease}
 .rb-flip.rb-dragging{transition:none}
 .rb-flip-inner{position:relative;transform-style:preserve-3d;transition:transform .45s var(--rb-ios);min-height:240px}
@@ -1320,3 +1320,6 @@ html[data-theme="dark"] .badge.grade-d{color:#fcd34d}
   .unit-row,.mode-card,.app-shell .card,.app-shell .option,.app-shell .btn{transition:none}
   .unit-row:hover,.mode-card:hover,.app-shell .option:hover{transform:none}
 }
+
+.rb-face{animation:none!important}
+.rb-flip-inner{will-change:transform}

@@ -428,7 +428,7 @@ function rbEnhance(root){
   const scopes=inner.length?[...inner]:[];
   scopes.forEach(scope=>{
     if(reducedMotion()) return;
-    const items=scope.querySelectorAll('.card,.row,.search-hit,.option,.stat,table tbody tr');
+    const items=scope.querySelectorAll('.card:not(.rb-face),.row,.search-hit,.option,.stat,table tbody tr');
     let n=0;
     items.forEach(el=>{
       if(el.dataset.rbIn||el.closest('.skeleton')) return;
