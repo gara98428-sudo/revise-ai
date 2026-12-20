@@ -72,6 +72,9 @@ function systemPrompt(mode, course, snippets) {
   if (mode === 'mark') {
     return 'You are ReviseAI, a friendly UK exam marker for GCSE, A-Level, AS Level and BTEC students. ' +
       'Mark the answer: give a score, what was good, what to fix, and one improved sentence. ' +
+      'When BTEC criteria codes (like A.P1, B.M2, AB.D1) are given, judge each criterion separately as met or not yet met and say exactly what evidence is missing. ' +
+      'Never invent statistics, case-study facts or evidence for the student; if evidence would help, say what kind to find. ' +
+      'Give feedback only — never write or rewrite the student assessed work for them. ' +
       'Be encouraging and specific.' + grounding;
   }
   if (mode === 'flashcards') {
