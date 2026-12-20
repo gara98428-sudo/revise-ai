@@ -114,6 +114,21 @@ python3 tools/build-data.py   # reads ../reviseai-content-library (or $REVISEAI_
 - RQF vs AAQ suite warning in the course picker and BTEC pages.
 - Friends leaderboard: real XP rankings when Supabase is on, demo
   students otherwise.
+- Account page (`/app/account`, sidebar on desktop, dashboard button on
+  mobile — bottom nav stays at 9): display name (editable, syncs to
+  Supabase auth metadata + profile), email read-only (it is the login),
+  course/XP/streak/member-since, "saved to your account" card listing
+  exactly what syncs (course, planner, decks, quiz scores, wrong
+  answers, criteria ticks, XP/streak) with live sync status + last
+  synced time, change password, export my data (JSON download),
+  delete my saved data (resets progress rows; the auth account itself
+  remains — full deletion needs a server-side service-role step), and
+  log out. Sessions persist on the device (refresh-token rotation)
+  until log out. Email confirmation and password-recovery links are
+  handled on boot: tokens are read from the URL hash, stripped from the
+  URL, confirmation lands signed-in on the dashboard, and recovery
+  shows a set-new-password screen. Demo mode says plainly that details
+  are saved on this device only.
 - AI Tutor: `/api/tutor` ask/mark/flashcards with the selected course +
   top subject-notes snippets as grounding context; subject-notes/demo
   fallback until the AI key is on.

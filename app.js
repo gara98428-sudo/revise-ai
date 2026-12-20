@@ -63,6 +63,17 @@ function demoHash(str) {
 }
 const Backend = window.ReviseAIBackend || null;
 const backendOn = () => !!(Backend && Backend.enabled());
+function syncStatusLabel() {
+  if (!backendOn()) return '💾 Saved on this device only (demo mode)';
+  const st = Backend.syncStatus ? Backend.syncStatus() : { state: 'idle' };
+  const when = st.lastSyncAt ? ' · last synced ' +
+    new Date(st.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  if (st.state === 'saving') return '⏳ Saving to your account…';
+  if (st.state === 'saved') return '✓ Saved to your account' + when;
+  if (st.state === 'offline') return '📴 Offline — changes saved on this device, will sync when you reconnect';
+  if (st.state === 'error') return '⚠️ Sync problem — changes are safe on this device and will retry';
+  return '✓ Signed in — your progress saves to your account automatically';
+}
 const users = () => store.get('reviseai_users', {});
 const session = () => store.get('reviseai_session', null);
 const currentUser = () => { const s = session(); return s ? (users()[s.email] || null) : null; };
@@ -424,8 +435,9 @@ function viewApp(path) {
     `<a href="${n[0]}" data-link class="${path === n[0] ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('');
   app.innerHTML = `
   <div class="app-shell">
-    <aside class="side">${logo()}<nav>${links}</nav>
-      <div class="who"><strong style="color:var(--heading)">${esc(u.name)}</strong><br>${esc(u.email)}
+    <aside class="side">${logo()}<nav>${links}
+      <a href="/app/account" data-link class="${path === '/app/account' ? 'active' : ''}"><span>👤</span>Account</a></nav>
+      <div class="who"><a href="/app/account" data-link style="padding:0"><strong style="color:var(--heading)">${esc(u.name)}</strong></a><br>${esc(u.email)}
         <p><button class="btn btn-ghost btn-sm" id="logout">Log out</button> ${themeBtn()}</p></div>
     </aside>
     <main class="main" id="main"></main>
@@ -445,6 +457,7 @@ function viewApp(path) {
   if (path === '/app/coursework') return viewCoursework(main, d);
   if (path === '/app/set-tasks') return viewSetTasks(main, d);
   if (path === '/app/friends') return viewFriends(main, u, d);
+  if (path === '/app/account') return viewAccount(main, u, d);
   main.innerHTML = '<h1>Not found</h1><p><a href="/app" data-link>Back to dashboard</a></p>';
 }
 async function logout() {
@@ -468,6 +481,7 @@ function viewDashboard(main, u, d) {
   const daysLeft = nextExam ? Math.max(0, Math.ceil((new Date(nextExam.date) - Date.now()) / 864e5)) : null;
   main.innerHTML = `
     ${head('Hey, ' + esc(u.name.split(' ')[0]) + ' 👋', 'Here is your revision at a glance. Keep the streak alive.')}
+    <p class="small" id="sync-indicator">${esc(syncStatusLabel())}</p>
     <div class="stats">
       <div class="card stat"><div class="num">🔥 ${d.streak}</div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ❄️ ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
       <div class="card stat"><div class="num">⭐ ${d.xp}</div><div class="lbl">Total XP</div></div>
@@ -491,7 +505,8 @@ function viewDashboard(main, u, d) {
           : '<p>No exams yet. Add one and we will build your plan around the date.</p>'}
         <p class="btn-row"><a class="btn btn-green btn-sm" href="/app/planner" data-link>Open Exam Ready</a></p></div>
     </div>
-    <p class="mt"><button class="btn btn-ghost btn-sm" id="logout2">Log out</button> ${themeBtn()}</p>`;
+    <p class="mt btn-row"><a class="btn btn-ghost btn-sm" href="/app/account" data-link>👤 My account</a>
+    <button class="btn btn-ghost btn-sm" id="logout2">Log out</button> ${themeBtn()}</p>`;
   $('#logout2').onclick = logout;
   /* streak repair + readiness (real data, honest empty state) */
   ensureData(d);
@@ -1615,12 +1630,205 @@ function readinessRows(d, course, core) {
   });
 }
 
+
+/* ---------------- account ---------------- */
+function viewAccount(main, u, d) {
+  ensureData(d);
+  const bu = backendOn() && Backend.user ? Backend.user() : null;
+  const memberSince = (bu && bu.created_at) || (u.created ? new Date(u.created).toISOString() : null);
+  const outcomeCount = Object.keys(d.outcomes || {}).length;
+  const tickCount = Object.values(d.criteriaTicks || {}).filter(Boolean).length;
+  const cardCount = d.decks.reduce((n, x) => n + x.cards.length, 0);
+  const savedRows = [
+    ['Selected course', d.course ? esc(d.course.level + ' · ' + d.course.board + ' · ' + d.course.slug) : 'Not chosen yet'],
+    ['Planner / exams', d.exams.length + ' exam plan' + (d.exams.length === 1 ? '' : 's')],
+    ['Flashcard decks', d.decks.length + ' decks · ' + cardCount + ' cards'],
+    ['Quiz scores', d.quizScores.length + ' saved'],
+    ['Wrong answers / spaced review', outcomeCount + ' tracked items'],
+    ['Coursework criteria ticks', tickCount + ' ticked'],
+    ['Lessons completed', (d.subtopicsDone || []).length + ' topics'],
+    ['XP / streak', d.xp + ' XP · ' + d.streak + ' day streak']
+  ];
+  main.innerHTML = `
+    ${head('👤 My account', 'Your login details and everything saved to your account.')}
+    <div class="grid2">
+      <div class="card"><h2>Your details</h2>
+        <form id="name-form">
+          <label for="a-name">Display name</label>
+          <input id="a-name" type="text" required maxlength="50" autocomplete="name" value="${esc(u.name)}">
+          <label for="a-email">Email (this is your login)</label>
+          <input id="a-email" type="email" value="${esc(u.email)}" readonly>
+          <p class="small">Your email is how you log in, so it can't be changed here.
+          You stay signed in on this device until you log out.</p>
+          <p class="mt"><button class="btn btn-green" type="submit">Save name</button></p>
+        </form>
+        <div class="row"><span>Course</span><span class="badge" id="a-course">${d.course ? 'Loading…' : 'Not chosen yet'}</span></div>
+        <div class="row"><span>XP / streak</span><span class="badge">⭐ ${d.xp} · 🔥 ${d.streak}</span></div>
+        ${memberSince ? `<div class="row"><span>Member since</span><span class="badge">${esc(new Date(memberSince).toLocaleDateString())}</span></div>` : ''}
+      </div>
+      <div class="card"><h2>Saved to your account</h2>
+        <p class="small" id="a-sync">${esc(syncStatusLabel())}</p>
+        ${backendOn() ? '' : '<p class="small">Demo mode: details are saved on this device only, not to an online account.</p>'}
+        ${savedRows.map(r => `<div class="row"><span>${r[0]}</span><span class="badge">${r[1]}</span></div>`).join('')}
+        <p class="btn-row mt"><button class="btn btn-ghost btn-sm" id="a-export">⬇ Export my data (JSON)</button></p>
+      </div>
+      <div class="card"><h2>Change password</h2>
+        <form id="pass-form">
+          <label for="a-pass">New password</label>
+          <input id="a-pass" type="password" required minlength="6" autocomplete="new-password" placeholder="••••••••">
+          <label for="a-pass2">Confirm new password</label>
+          <input id="a-pass2" type="password" required minlength="6" autocomplete="new-password" placeholder="••••••••">
+          <p class="mt"><button class="btn btn-green" type="submit">Change password</button></p>
+        </form>
+      </div>
+      <div class="card"><h2>Log out &amp; delete</h2>
+        <p class="btn-row"><button class="btn btn-ghost" id="a-logout">Log out</button></p>
+        <p class="mt"><button class="btn btn-ghost" id="a-delete">Delete my saved data</button></p>
+        <p class="small">Deleting removes your saved progress (course, plans, decks, scores,
+        wrong answers, criteria ticks, XP and streak) and resets the app.
+        Your login account itself (email + password) stays, so you can sign back in —
+        full account deletion needs a server-side step we haven't switched on yet.</p>
+      </div>
+    </div>`;
+  if (d.course) loadCatalog().then(catalog => {
+    const el = $('#a-course'); if (!el) return;
+    const c = catalog.find(x => courseKey(x) === courseKey(d.course));
+    el.textContent = c ? courseLabel(c) : d.course.level + ' · ' + d.course.slug;
+  }).catch(() => {});
+  if (backendOn() && Backend.onSync) {
+    const off = Backend.onSync(() => {
+      const el = $('#a-sync');
+      if (!el) { off(); return; }
+      el.textContent = syncStatusLabel();
+    });
+  }
+  $('#name-form').onsubmit = async e => {
+    e.preventDefault();
+    const name = $('#a-name').value.trim();
+    if (!name) return toast('Enter a name first.', 'error');
+    try {
+      if (backendOn()) await Backend.updateDisplayName(name);
+      const all = users();
+      if (all[u.email]) { all[u.email].name = name; store.set('reviseai_users', all); }
+      u.name = name;
+      saveData(d); // pushes display_name to profile too
+      toast('Name saved ✓', 'success');
+      viewApp('/app/account');
+    } catch (err) { toast(String(err.message || 'Could not save your name.'), 'error'); }
+  };
+  $('#pass-form').onsubmit = async e => {
+    e.preventDefault();
+    const p1 = $('#a-pass').value, p2 = $('#a-pass2').value;
+    if (p1.length < 6) return toast('Password needs at least 6 characters.', 'error');
+    if (p1 !== p2) return toast('Passwords do not match. Try again.', 'error');
+    try {
+      if (backendOn()) {
+        await Backend.updatePassword(p1);
+      } else {
+        const all = users();
+        if (all[u.email]) { all[u.email].passHash = demoHash(u.email + ':' + p1); store.set('reviseai_users', all); }
+      }
+      e.target.reset();
+      toast('Password changed ✓ Use it next time you log in.', 'success');
+    } catch (err) { toast(String(err.message || 'Could not change your password.'), 'error'); }
+  };
+  $('#a-export').onclick = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      profile: { name: u.name, email: u.email, course: d.course, xp: d.xp,
+                 streak: d.streak, memberSince },
+      state: d
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'reviseai-my-data.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('Your data download has started ⬇', 'success');
+  };
+  $('#a-logout').onclick = logout;
+  $('#a-delete').onclick = async () => {
+    if (!confirm('Delete all your saved ReviseAI progress? This resets your course, plans, decks, scores, XP and streak. Your login account stays.')) return;
+    const fresh = seedData(u.name);
+    fresh.xp = 0; fresh.streak = 0; fresh.activity = [0, 0, 0, 0, 0, 0, 0];
+    fresh.weakTopics = []; fresh.decks = []; fresh.course = null;
+    store.set('reviseai_data_' + u.email, fresh);
+    if (backendOn()) {
+      const done = await Backend.deleteSavedData(u.name);
+      toast(done ? 'Saved data deleted. Fresh start 🌱'
+                 : 'Reset on this device — account copy will clear when you reconnect.',
+            done ? 'success' : 'error');
+    } else {
+      toast('Saved data deleted from this device. Fresh start 🌱', 'success');
+    }
+    go('/app');
+  };
+}
+
+/* Set-new-password screen after a Supabase recovery email link. */
+function viewSetPassword() {
+  app.innerHTML = `
+  <div class="auth-shell"><div class="wrap">
+    <div class="auth-top"><a class="back" href="/" data-link>${ICONS.arrowLeft} Back home</a>${themeBtn()}</div>
+  </div>
+    <main class="auth-main"><div class="auth-inner">
+      <div class="auth-head">
+        <img src="${ASSETS.logo}" alt="ReviseAI">
+        <h1>Set a new password</h1>
+        <p>Choose a new password for your account.</p>
+      </div>
+      <form class="auth-form" id="reset-form" novalidate>
+        <div class="field"><label for="r-pass">New password</label>
+        <input id="r-pass" type="password" autocomplete="new-password" required minlength="6" placeholder="••••••••"></div>
+        <div class="field"><label for="r-pass2">Confirm new password</label>
+        <input id="r-pass2" type="password" autocomplete="new-password" required minlength="6" placeholder="••••••••"></div>
+        <button class="btn btn-green btn-lg btn-block" type="submit">Save new password</button>
+      </form>
+    </div></main>
+  </div>`;
+  $('#reset-form').onsubmit = async e => {
+    e.preventDefault();
+    const p1 = $('#r-pass').value, p2 = $('#r-pass2').value;
+    if (p1.length < 6) return toast('Password needs at least 6 characters.', 'error');
+    if (p1 !== p2) return toast('Passwords do not match. Try again.', 'error');
+    const btn = e.target.querySelector('button[type="submit"]');
+    btn.disabled = true; btn.textContent = 'Saving...';
+    try {
+      await Backend.updatePassword(p1);
+      await syncDown();
+      toast('Password updated — you are signed in ✓', 'success');
+      go('/app');
+    } catch (err) {
+      btn.disabled = false; btn.textContent = 'Save new password';
+      toast(String(err.message || 'That reset link may have expired. Request a new one.'), 'error');
+    }
+  };
+}
+
 /* Boot: restore Supabase session (if configured) before first render so
    signed-in state is correct; demo mode renders immediately after the
    config check fails/absent. */
 (async () => {
+  let event = null;
   if (Backend) {
-    try { await Backend.init({ onLogin: () => syncDown() }); } catch (e) {}
+    try {
+      await Backend.init({ onLogin: () => syncDown() });
+      event = Backend.authEvent ? Backend.authEvent() : null;
+    } catch (e) {}
+  }
+  if (event && event.type === 'recovery' && currentUser()) return viewSetPassword();
+  if (event && (event.type === 'signup' || event.type === 'magiclink') && currentUser()) {
+    history.replaceState({}, '', '/app');
+    render();
+    toast('Email confirmed — welcome to ReviseAI! 🎉', 'success');
+    return;
+  }
+  if (event && event.type === 'error') {
+    history.replaceState({}, '', '/auth?mode=login');
+    render();
+    toast('That email link has expired or was already used. Log in or request a new link.', 'error');
+    return;
   }
   render();
 })();

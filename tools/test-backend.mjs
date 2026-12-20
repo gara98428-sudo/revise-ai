@@ -122,11 +122,75 @@ await ok('loadRemoteState + leaderboard parse rows', async () => {
   assert.equal(remote.state.xp, 250);
   assert.equal((await Backend.leaderboard())[0].display_name, 'Alex Smith');
 });
+await ok('parseAuthHash: signup/recovery tokens, error link, junk', () => {
+  const h = Backend._test.parseAuthHash(
+    '#access_token=at9&refresh_token=rt9&expires_in=3600&type=recovery');
+  assert.equal(h.type, 'recovery');
+  assert.equal(h.access_token, 'at9');
+  assert.equal(h.refresh_token, 'rt9');
+  assert.equal(Backend._test.parseAuthHash('#access_token=a&type=signup').type, 'signup');
+  const err = Backend._test.parseAuthHash('#error=access_denied&error_description=Email+link+is+invalid');
+  assert.equal(err.type, 'error');
+  assert.equal(err.message, 'Email link is invalid');
+  assert.equal(Backend._test.parseAuthHash(''), null);
+  assert.equal(Backend._test.parseAuthHash('#section-2'), null);
+});
+await ok('updatePassword + updateDisplayName: PUT /auth/v1/user', async () => {
+  calls.length = 0;
+  fetchImpl = mockFetch(() => ({ body: { id: 'u1', email: 'a@school.com',
+    user_metadata: { name: 'Alexandra Smith' } } }));
+  await Backend.updatePassword('newpass1');
+  assert.equal(calls[0].opts.method, 'PUT');
+  assert.ok(calls[0].url.endsWith('/auth/v1/user'));
+  assert.deepEqual(JSON.parse(calls[0].opts.body), { password: 'newpass1' });
+  await Backend.updateDisplayName('Alexandra Smith');
+  assert.deepEqual(JSON.parse(calls[1].opts.body),
+    { data: { name: 'Alexandra Smith', full_name: 'Alexandra Smith' } });
+  assert.equal(JSON.parse(store.get('reviseai_users'))['a@school.com'].name, 'Alexandra Smith');
+});
+await ok('syncStatus: saved after push, listeners notified', async () => {
+  const seen = [];
+  const off = Backend.onSync(st => seen.push(st.state));
+  fetchImpl = mockFetch(() => ({ status: 201, body: {} }));
+  await Backend.pushState({ xp: 1, streak: 1, decks: [] }, 'Alexandra Smith');
+  off();
+  assert.deepEqual(seen, ['saving', 'saved']);
+  assert.equal(Backend.syncStatus().state, 'saved');
+  assert.ok(Backend.syncStatus().lastSyncAt);
+});
+await ok('deleteSavedData: deletes state row, resets profile counters', async () => {
+  calls.length = 0;
+  fetchImpl = mockFetch(() => ({ status: 204, body: {} }));
+  assert.equal(await Backend.deleteSavedData('Alexandra Smith'), true);
+  assert.ok(calls.some(c => c.opts.method === 'DELETE' &&
+    c.url.includes('/rest/v1/user_state?user_id=eq.u1')));
+  const profile = calls.find(c => c.url.includes('/rest/v1/profiles'));
+  const body = JSON.parse(profile.opts.body);
+  assert.equal(body.xp, 0); assert.equal(body.streak, 0);
+  assert.equal(body.selected_course, null);
+});
 await ok('signOut: calls logout, clears local session', async () => {
   fetchImpl = mockFetch(() => ({ body: {} }));
   await Backend.signOut();
   assert.equal(Backend.user(), null);
   assert.equal(store.has('reviseai_session'), false);
+});
+
+await ok('init: recovery hash establishes session, cleans URL, sets event', async () => {
+  let cleaned = null;
+  globalThis.location = { origin: 'https://revise-ai-4sc.pages.dev',
+    pathname: '/auth', search: '?mode=login',
+    hash: '#access_token=atR&refresh_token=rtR&expires_in=3600&type=recovery' };
+  globalThis.history = { replaceState: (a, b, url) => { cleaned = url; } };
+  fetchImpl = mockFetch(url => url.includes('/api/config')
+    ? { body: { supabaseUrl: SB, supabaseAnonKey: 'anon-key', aiConfigured: false } }
+    : { body: { id: 'u1', email: 'a@school.com', user_metadata: { name: 'Alex' } } });
+  assert.equal(await Backend.init(), true);
+  assert.equal(Backend.user().email, 'a@school.com');
+  assert.equal(cleaned, '/auth?mode=login');
+  assert.equal(Backend.authEvent().type, 'recovery');
+  assert.equal(Backend.authEvent(), null); // consumed once
+  globalThis.location = { origin: 'https://revise-ai-4sc.pages.dev' };
 });
 
 /* --- tutor validation / parsing / fallback --- */

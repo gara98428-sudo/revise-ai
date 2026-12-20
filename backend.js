@@ -13,6 +13,10 @@
   let session = null;         // { access_token, refresh_token, expires_at, user }
   let syncTimer = null;
   let lastSyncError = null;
+  let lastSyncAt = null;      // ISO time of last successful save/load
+  let syncState = 'idle';     // idle | saving | saved | error | offline
+  let syncListeners = [];
+  let pendingAuthEvent = null; // { type: 'signup'|'recovery'|'magiclink'|'error', message? }
 
   const ls = {
     get(k, fb) { try { const v = global.localStorage.getItem(k); return v ? JSON.parse(v) : fb; } catch (e) { return fb; } },
@@ -20,6 +24,27 @@
     remove(k) { try { global.localStorage.removeItem(k); } catch (e) {} }
   };
   const fetchFn = () => global.fetch.bind(global);
+
+  /* ---- sync status (account page + dashboard indicator) ---- */
+  function syncStatus() {
+    return { enabled: enabled(), signedIn: !!user(), state: syncState,
+             lastSyncAt, lastSyncError };
+  }
+  function emitSync() {
+    const st = syncStatus();
+    syncListeners.slice().forEach(cb => { try { cb(st); } catch (e) {} });
+  }
+  function setSync(state, err) {
+    syncState = state;
+    if (err !== undefined) lastSyncError = err;
+    if (state === 'saved') { lastSyncAt = new Date().toISOString(); lastSyncError = null; }
+    emitSync();
+  }
+  function onSync(cb) {
+    syncListeners.push(cb);
+    return () => { syncListeners = syncListeners.filter(x => x !== cb); };
+  }
+  function authEvent() { const e = pendingAuthEvent; pendingAuthEvent = null; return e; }
 
   function enabled() { return !!(config && config.supabaseUrl && config.supabaseAnonKey); }
   function aiConfigured() { return !!(config && config.aiConfigured); }
@@ -109,6 +134,35 @@
     return j;
   }
 
+  /* Supabase email links (confirmation, recovery, magic link) return the
+     session in the URL hash: #access_token=...&refresh_token=...&type=...
+     Parse it, establish the session, then strip the tokens from the URL
+     so they never linger in history or get shared by copy-paste. */
+  function parseAuthHash(hash) {
+    if (!hash || hash.length < 2) return null;
+    let params;
+    try { params = new URLSearchParams(hash.replace(/^#/, '')); } catch (e) { return null; }
+    const error = params.get('error_description') || params.get('error');
+    if (error) return { type: 'error', message: error.replace(/\+/g, ' ') };
+    const access = params.get('access_token');
+    if (!access) return null;
+    return {
+      type: params.get('type') || 'magiclink',
+      access_token: access,
+      refresh_token: params.get('refresh_token') || null,
+      expires_in: Number(params.get('expires_in')) || 3600,
+      expires_at: Number(params.get('expires_at')) || null
+    };
+  }
+  function cleanAuthHash() {
+    try {
+      const loc = global.location;
+      if (loc && global.history && global.history.replaceState) {
+        global.history.replaceState({}, '', loc.pathname + (loc.search || ''));
+      }
+    } catch (e) {}
+  }
+
   /* Boot: load config; if Supabase is on, restore/refresh session and pull
      remote state into the local cache. Returns true if UI should re-render
      with a signed-in user. Never throws — demo fallback on any failure. */
@@ -116,7 +170,17 @@
     hooks = hooks || {};
     await loadConfig();
     if (!enabled()) return false;
-    session = ls.get(SESSION_KEY, null);
+    const fromHash = parseAuthHash(global.location && global.location.hash);
+    if (fromHash) {
+      cleanAuthHash();
+      if (fromHash.type === 'error') {
+        pendingAuthEvent = fromHash;
+      } else {
+        saveSession(normaliseSession(fromHash));
+        pendingAuthEvent = { type: fromHash.type };
+      }
+    }
+    session = session || ls.get(SESSION_KEY, null);
     if (!session || !session.access_token) {
       /* Real auth is on: a leftover demo session must not look signed in. */
       const demo = ls.get('reviseai_session', null);
@@ -178,6 +242,7 @@
       }
     } catch (e) { /* local sign-out still happens */ }
     saveSession(null); clearLocalSession();
+    lastSyncAt = null; setSync('idle', null);
   }
   async function recover(email) {
     const url = config.supabaseUrl + '/auth/v1/recover' +
@@ -187,6 +252,50 @@
     });
     if (!r.ok) throw apiError(r.status, await readJson(r), 'Could not send reset email.');
     return true;
+  }
+
+  /* ---- account actions (signed-in user) ---- */
+  async function updatePassword(password) {
+    const r = await fetchFn()(config.supabaseUrl + '/auth/v1/user', {
+      method: 'PUT', headers: authHeaders(), body: JSON.stringify({ password })
+    });
+    const j = await readJson(r);
+    if (!r.ok) throw apiError(r.status, j, 'Could not change your password.');
+    if (j && j.id && session) { session.user = j; saveSession(session); }
+    return true;
+  }
+  async function updateDisplayName(name) {
+    const r = await fetchFn()(config.supabaseUrl + '/auth/v1/user', {
+      method: 'PUT', headers: authHeaders(),
+      body: JSON.stringify({ data: { name, full_name: name } })
+    });
+    const j = await readJson(r);
+    if (!r.ok) throw apiError(r.status, j, 'Could not save your name.');
+    if (j && j.id && session) { session.user = j; saveSession(session); }
+    return user();
+  }
+  /* Delete saved progress rows and reset the profile counters. The auth
+     account itself (email + password) remains: deleting that needs the
+     service_role key on a server, which must never ship in the browser. */
+  async function deleteSavedData(displayName) {
+    if (!enabled() || !user()) return false;
+    setSync('saving');
+    try {
+      const id = encodeURIComponent(user().id);
+      const [sr, pr] = await Promise.all([
+        rest('user_state?user_id=eq.' + id, { method: 'DELETE' }),
+        rest('profiles?on_conflict=id', {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: { id: user().id, display_name: displayName || user().email.split('@')[0],
+                  xp: 0, streak: 0, selected_course: null,
+                  updated_at: new Date().toISOString() }
+        })
+      ]);
+      if (!sr.ok || !pr.ok) { setSync('error', 'delete failed (' + (!sr.ok ? sr.status : pr.status) + ')'); return false; }
+      setSync('saved');
+      return true;
+    } catch (e) { setSync('offline', 'offline'); return false; }
   }
 
   /* ---- data sync (PostgREST, RLS: own rows only) ---- */
@@ -207,6 +316,7 @@
     ]);
     if (!pr.ok || !sr.ok) throw apiError(!pr.ok ? pr.status : sr.status, null, 'Could not load your saved progress.');
     const profiles = await readJson(pr), states = await readJson(sr);
+    setSync('saved');
     return {
       profile: profiles && profiles[0] ? profiles[0] : null,
       state: states && states[0] ? states[0].state : null
@@ -214,6 +324,7 @@
   }
   async function pushState(d, displayName) {
     if (!enabled() || !user() || !d) return false;
+    setSync('saving');
     const u = user();
     const profile = {
       id: u.id,
@@ -235,10 +346,10 @@
       })
     ]);
     if (!pr.ok || !sr.ok) {
-      lastSyncError = 'sync failed (' + (!pr.ok ? pr.status : sr.status) + ')';
+      setSync('error', 'sync failed (' + (!pr.ok ? pr.status : sr.status) + ')');
       return false;
     }
-    lastSyncError = null;
+    setSync('saved');
     return true;
   }
   /* Debounced save; local cache is written synchronously by app.js first,
@@ -246,8 +357,9 @@
   function scheduleSync(getState, displayName) {
     if (!enabled() || !user()) return;
     if (syncTimer) clearTimeout(syncTimer);
+    setSync('saving');
     syncTimer = setTimeout(() => {
-      pushState(getState(), displayName).catch(() => { lastSyncError = 'offline'; });
+      pushState(getState(), displayName).catch(() => setSync('offline', 'offline'));
     }, 1200);
   }
   async function leaderboard(limit) {
@@ -260,8 +372,10 @@
 
   const api = {
     init, enabled, aiConfigured, user, signUp, signIn, signOut, recover,
+    updatePassword, updateDisplayName, deleteSavedData,
     loadRemoteState, pushState, scheduleSync, leaderboard,
-    _test: { normaliseSession, apiError, get config() { return config; },
+    syncStatus, onSync, authEvent,
+    _test: { normaliseSession, apiError, parseAuthHash, get config() { return config; },
              setConfig(c) { config = c; }, setSession(s) { session = s; } }
   };
   global.ReviseAIBackend = api;
