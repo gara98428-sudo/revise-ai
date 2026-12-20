@@ -80,7 +80,8 @@ python3 tools/build-data.py   # reads ../reviseai-content-library (or $REVISEAI_
 **Working now:**
 - Landing + auth exactly as studied; sign-up/log-in/forgot-password UI,
   mode switching keeps the email, toasts, native validation.
-- Dashboard (streak, XP, weak topics, weekly progress chart).
+- Dashboard (forgiving streak with earned freezes + free repair, XP,
+  readiness-by-unit red/amber/green from real outcomes, weekly chart).
 - Course picker (Level → Board → Subject, offered courses only) shared by
   Flashcards, Learn, Quizzes, Tutor and Planner; choice saved per user.
 - Exam Ready planner: pick subject + exam date → session plan built from
@@ -91,8 +92,26 @@ python3 tools/build-data.py   # reads ../reviseai-content-library (or $REVISEAI_
 - Learn: real topic → subtopic lessons with notes, key points, examples,
   exam tips and misconceptions, board overlay (spec code/papers), glossary,
   formulas and required practicals; +15 XP per completed subtopic.
-- Quizzes: 10 questions sampled from the subject backend, reveal marking
+- Quizzes: 10 questions sampled from the subject backend (topic filter /
+  questions-by-topic, plus Learn "Practise this topic"), reveal marking
   points/model answer, self-mark Got it / Missed, saved scores.
+- Wrong Answers + spaced resurface: every flashcard/quiz outcome recorded
+  per course+topic; missed items resurface next session, then 1/3/7/14
+  days; Memory Strength meter per course. All free, no hearts/caps.
+- Coursework Coach (BTEC, `/app/coursework`): internal units, learning
+  aims, P/M/D criteria checklist with ticks + progress, draft check via
+  `/api/tutor` marking mode with criteria in context (local keyword-
+  coverage fallback until AI key). Integrity guardrail in UI + prompt:
+  feedback only, never writes/rewrites assessed work. Detailed criteria
+  load from `data/criteria/<slug>.json`, exported by `tools/build-data.py`
+  from `backend/criteria.json` in the content library when present;
+  until then the page shows grade descriptors + unit guidance.
+- Set-Task Simulator (`/app/set-tasks`): timed Part A planning (notes
+  visible in Part B) → Part B write-up → self-mark vs grade descriptors
+  and marking points. Featured: Business Units 2/6, Applied Science
+  Unit 3; generic engine for any external unit. Practice timings are
+  labelled as practice.
+- RQF vs AAQ suite warning in the course picker and BTEC pages.
 - Friends leaderboard: real XP rankings when Supabase is on, demo
   students otherwise.
 - AI Tutor: `/api/tutor` ask/mark/flashcards with the selected course +

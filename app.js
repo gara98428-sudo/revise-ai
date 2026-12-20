@@ -77,6 +77,8 @@ function seedData(name) {
       { topic: 'Essay structure', subject: 'English', score: 61 }
     ],
     exams: [], quizScores: [], lessonsDone: [], subtopicsDone: [], course: null, friends: [],
+    outcomes: {}, criteriaTicks: {},
+    streakInfo: { freezes: 0, lastStudy: null, prevStreak: 0, repairFor: null, freezeAwarded: [] },
     decks: [{
       id: 'seed1', title: 'Biology — Cells (starter deck)',
       cards: [
@@ -89,8 +91,8 @@ function seedData(name) {
   };
 }
 function data() {
-  const u = currentUser(); if (!u) return seedData();
-  return store.get('reviseai_data_' + u.email, null) || seedData(u.name);
+  const u = currentUser(); if (!u) return ensureData(seedData());
+  return ensureData(store.get('reviseai_data_' + u.email, null) || seedData(u.name));
 }
 function saveData(d) {
   const u = currentUser(); if (!u) return;
@@ -116,7 +118,7 @@ async function syncDown() {
     }
   } catch (e) { /* offline / RLS not set up yet: local cache keeps working */ }
 }
-function addXP(d, n) { d.xp += n; d.activity[6] += n; }
+function addXP(d, n) { ensureData(d); d.xp += n; d.activity[6] += n; touchStreak(d); }
 
 
 /* ---------------- ReviseAI content backend (data/ built by tools/build-data.py) ---------------- */
@@ -167,7 +169,8 @@ function mountCoursePicker(el, d, onChange) {
         <label>Subject</label><select data-cp="subject">${subjects.map(c =>
           `<option value="${c.slug}" ${c.slug === course.slug ? 'selected' : ''}>${esc(c.subject)}${c.specCode ? ' (' + esc(c.specCode) + ')' : ''}</option>`).join('')}</select>
         <p class="small mt">${course.counts.flashcards} flashcards · ${course.counts.questions} questions ·
-          ${course.counts.subtopics} lesson topics · ${course.counts.glossary} glossary terms</p></div>`;
+          ${course.counts.subtopics} lesson topics · ${course.counts.glossary} glossary terms</p>
+        ${suiteNote(course)}</div>`;
       el.querySelectorAll('[data-cp]').forEach(sel => sel.onchange = () => {
         const level = el.querySelector('[data-cp="level"]').value;
         let board = el.querySelector('[data-cp="board"]').value;
@@ -411,6 +414,7 @@ const NAV = [
   ['/app', '🏠', 'Dashboard'], ['/app/planner', '🎯', 'Exam Ready'],
   ['/app/flashcards', '🃏', 'Flashcards'], ['/app/learn', '📚', 'Learn'],
   ['/app/tutor', '🤖', 'AI Tutor'], ['/app/quizzes', '❓', 'Quizzes'],
+  ['/app/coursework', '📝', 'Coursework Coach'], ['/app/set-tasks', '⏱️', 'Set Tasks'],
   ['/app/friends', '🏆', 'Friends']
 ];
 function viewApp(path) {
@@ -426,7 +430,7 @@ function viewApp(path) {
     </aside>
     <main class="main" id="main"></main>
     <nav class="bottom-nav">${NAV.map(n =>
-      `<a href="${n[0]}" data-link class="${path === n[0] ? 'active' : ''}"><span style="font-size:19px">${n[1]}</span>${n[2].replace('Exam Ready', 'Planner').replace('AI Tutor', 'Tutor')}</a>`).join('')}
+      `<a href="${n[0]}" data-link class="${path === n[0] ? 'active' : ''}"><span style="font-size:19px">${n[1]}</span>${n[2].replace('Exam Ready', 'Planner').replace('AI Tutor', 'Tutor').replace('Coursework Coach', 'Coach').replace('Set Tasks', 'Tasks')}</a>`).join('')}
     </nav>
   </div>`;
   const lo = $('#logout');
@@ -438,6 +442,8 @@ function viewApp(path) {
   if (path === '/app/learn') return viewLearn(main, d);
   if (path === '/app/tutor') return viewTutor(main, d);
   if (path === '/app/quizzes') return viewQuizzes(main, d);
+  if (path === '/app/coursework') return viewCoursework(main, d);
+  if (path === '/app/set-tasks') return viewSetTasks(main, d);
   if (path === '/app/friends') return viewFriends(main, u, d);
   main.innerHTML = '<h1>Not found</h1><p><a href="/app" data-link>Back to dashboard</a></p>';
 }
@@ -463,7 +469,7 @@ function viewDashboard(main, u, d) {
   main.innerHTML = `
     ${head('Hey, ' + esc(u.name.split(' ')[0]) + ' 👋', 'Here is your revision at a glance. Keep the streak alive.')}
     <div class="stats">
-      <div class="card stat"><div class="num">🔥 ${d.streak}</div><div class="lbl">Day streak</div></div>
+      <div class="card stat"><div class="num">🔥 ${d.streak}</div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ❄️ ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
       <div class="card stat"><div class="num">⭐ ${d.xp}</div><div class="lbl">Total XP</div></div>
       <div class="card stat"><div class="num">🃏 ${d.decks.reduce((n, x) => n + x.cards.length, 0)}</div><div class="lbl">Flashcards</div></div>
       <div class="card stat"><div class="num">${nextExam ? '📅 ' + daysLeft : '📅 —'}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'No exam set'}</div></div>
@@ -472,11 +478,7 @@ function viewDashboard(main, u, d) {
       <div class="card"><h2>Progress this week (XP)</h2>
         <svg viewBox="0 0 390 160" width="100%" role="img" aria-label="XP earned each day this week">${bars}</svg>
         <p class="small">Earn XP from flashcards, lessons and quizzes.</p></div>
-      <div class="card"><h2>Weak topics to fix</h2>
-        ${d.weakTopics.map(w => `<div class="row"><span><strong style="color:var(--heading)">${esc(w.topic)}</strong><br>
-          <span class="small">${esc(w.subject)}</span></span>
-          <span class="badge ${w.score < 50 ? 'red' : 'amber'}">${w.score}%</span></div>
-          <div class="bar"><i style="width:${w.score}%"></i></div>`).join('')}
+      <div class="card"><h2>Readiness by unit</h2><div id="readiness">${loadingHTML('your readiness')}</div>
         <p class="btn-row"><a class="btn btn-green btn-sm" href="/app/quizzes" data-link>Practise now</a>
         <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Open lessons</a></p></div>
       <div class="card"><h2>Your decks</h2>
@@ -491,6 +493,44 @@ function viewDashboard(main, u, d) {
     </div>
     <p class="mt"><button class="btn btn-ghost btn-sm" id="logout2">Log out</button> ${themeBtn()}</p>`;
   $('#logout2').onclick = logout;
+  /* streak repair + readiness (real data, honest empty state) */
+  ensureData(d);
+  if (d.streakInfo.repairFor === todayStr(-1) && d.streakInfo.prevStreak > 1) {
+    const card = document.createElement('div');
+    card.className = 'card mt';
+    card.innerHTML = `<h2>Missed yesterday?</h2><p>No stress — repair your
+      ${d.streakInfo.prevStreak}-day streak free, once. Study anything today to keep it going.</p>
+      <p class="btn-row"><button class="btn btn-green" id="repair-streak">Repair streak free</button></p>`;
+    main.querySelector('.stats').after(card);
+    card.querySelector('#repair-streak').onclick = () => {
+      d.streak = d.streakInfo.prevStreak;
+      d.streakInfo.repairFor = null;
+      touchStreak(d); saveData(d);
+      toast('Streak repaired — ' + d.streak + ' days. 🔥', 'success');
+      viewDashboard(main, u, d);
+    };
+  }
+  loadCatalog().then(catalog => {
+    const course = currentCourse(d, catalog);
+    return loadCourseData(course).then(({ core }) => {
+      const el = $('#readiness'); if (!el) return;
+      const rows = readinessRows(d, course, core);
+      const scored = rows.filter(r => r.pct !== null).sort((a, b) => a.pct - b.pct);
+      const ms = memoryStrength(d, course);
+      if (!scored.length) {
+        el.innerHTML = `<p>No readiness data yet for <strong style="color:var(--heading)">${esc(courseLabel(course))}</strong>.
+          Study flashcards, finish a lesson or take a quiz and this fills in with your real
+          red / amber / green per unit — weakest first.</p>`;
+        return;
+      }
+      el.innerHTML = `<p class="small">${esc(courseLabel(course))}${ms ? ' · Memory Strength ' + ms.pct + '%' : ''}
+        ${ms && ms.due ? ' · <a href="/app/flashcards" data-link>' + ms.due + ' wrong answers due</a>' : ''}</p>` +
+        scored.slice(0, 6).map(r => `<div class="row"><span><strong style="color:var(--heading)">${esc(r.title)}</strong><br>
+          <span class="small">${r.subDone}/${r.subTotal} topics read${r.attempts ? ' · ' + r.attempts + ' answers' : ''}</span></span>
+          <span class="badge ${r.pct < 40 ? 'red' : r.pct < 70 ? 'amber' : ''}">${r.pct}%</span></div>
+          <div class="bar"><i style="width:${r.pct}%"></i></div>`).join('');
+    });
+  }).catch(() => { const el = $('#readiness'); if (el) el.innerHTML = errorHTML('readiness'); });
 }
 
 /* ---------------- Exam Ready planner ---------------- */
@@ -657,9 +697,12 @@ function viewFlashcards(main, d) {
     $('#flash-card').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
     $('#know').onclick = () => {
       if (c.known !== true) addXP(d, 5);
+      if (study.course) recordOutcome(d, study.course, 'flashcard', c.q, c.topic, true);
       c.known = true; study.idx++; study.flipped = false; saveData(d); drawStudy(); drawDecks();
     };
     $('#dont-know').onclick = () => {
+      if (study.course) recordOutcome(d, study.course, 'flashcard', c.q, c.topic, false);
+      touchStreak(d);
       c.known = false; study.idx++; study.flipped = false; saveData(d); drawStudy(); drawDecks();
     };
   }
@@ -675,15 +718,30 @@ function viewFlashcards(main, d) {
         <label for="fc-topic">Topic</label>
         <select id="fc-topic"><option value="">All topics</option>
           ${topics.map(t => `<option>${esc(t)}</option>`).join('')}</select>
-        <p class="mt"><button class="btn btn-grad" id="fc-start">Start subject deck (30 cards)</button></p>`;
+        <p class="mt"><button class="btn btn-grad" id="fc-start">Start subject deck (30 cards)</button></p>
+        ${(() => { const ms = memoryStrength(d, course); const due = dueItems(d, course, 'flashcard');
+          return `<p class="small mt">${ms ? 'Memory Strength: <strong style="color:var(--heading)">' + ms.pct + '%</strong> across ' + ms.seen + ' cards seen. ' : ''}
+            ${due.length ? due.length + ' wrong answers due to resurface. <button class="btn btn-green btn-sm" id="fc-wrong">Study wrong answers</button>'
+              : 'Missed cards resurface here next session, then after 1, 3 and 7 days.'}</p>`; })()}`;
+      const wrongBtn = $('#fc-wrong');
+      if (wrongBtn) wrongBtn.onclick = () => {
+        const due = dueItems(d, course, 'flashcard');
+        const byFront = new Map(core.flashcards.map(c => [c.front, c]));
+        const cards = due.map(o => byFront.get(o.text)).filter(Boolean)
+          .map(c => ({ q: c.front, a: c.back, topic: c.topic, known: null }));
+        if (!cards.length) return toast('Those cards are from another subject — switch subject above.', 'error');
+        study = { deck: { title: 'Wrong answers — ' + courseLabel(course), cards },
+                  idx: 0, flipped: false, course };
+        drawStudy(); $('#fc-zone').scrollIntoView({ behavior: 'smooth' });
+      };
       $('#fc-start').onclick = () => {
         const topic = $('#fc-topic').value;
         const pool = topic ? core.flashcards.filter(c => c.topic === topic) : core.flashcards;
         if (!pool.length) return toast('No flashcards for that topic yet.', 'error');
         study = {
           deck: { title: courseLabel(course) + (topic ? ' — ' + topic : ''),
-                  cards: shuffle(pool).slice(0, 30).map(c => ({ q: c.front, a: c.back, known: null })) },
-          idx: 0, flipped: false
+                  cards: shuffle(pool).slice(0, 30).map(c => ({ q: c.front, a: c.back, topic: c.topic, known: null })) },
+          idx: 0, flipped: false, course
         };
         drawStudy(); $('#fc-zone').scrollIntoView({ behavior: 'smooth' });
       };
@@ -762,6 +820,7 @@ function viewLearn(main, d) {
               <strong style="color:var(--heading)">${esc(st.title)}</strong></span>
               <span>${d.subtopicsDone.includes(doneKey(st)) ? '<span class="badge">✓ Done</span> ' : ''}
               <button class="btn btn-green btn-sm" data-open="${ti}:${si}">Read</button></span></div>`).join('')}
+            <p class="btn-row"><button class="btn btn-ghost btn-sm" data-practise="${esc(t.title)}">Practise this topic →</button></p>
             </div>`).join('')}
           ${core.glossary.length ? `<div class="card mt"><h2>Glossary</h2>
             ${core.glossary.map(g => `<div class="row"><span><strong style="color:var(--heading)">${esc(g.term)}</strong>
@@ -772,6 +831,11 @@ function viewLearn(main, d) {
           ${core.practicals.length ? `<div class="card mt"><h2>Required practicals</h2>
             ${core.practicals.map(pr => `<div class="row"><span><strong style="color:var(--heading)">${esc(pr.name)}</strong>
               ${pr.detail ? `<br><span class="small">${esc(pr.detail)}</span>` : ''}</span></div>`).join('')}</div>` : ''}`;
+        zone.querySelectorAll('[data-practise]').forEach(b => b.onclick = () => {
+          try { localStorage.setItem('reviseai_practise', JSON.stringify(
+            { course: courseKey(course), topic: b.dataset.practise })); } catch (e) {}
+          go('/app/quizzes');
+        });
         zone.querySelectorAll('[data-open]').forEach(b => b.onclick = () => {
           const [ti, si] = b.dataset.open.split(':').map(Number);
           drawReader(core.topics[ti], core.topics[ti].subtopics[si]);
@@ -962,18 +1026,58 @@ function viewQuizzes(main, d) {
     const zone = $('#quiz-zone');
     if (!course) { zone.innerHTML = loadingHTML('subjects'); return; }
     if (!state) {
+      const dueQ = dueItems(d, course, 'question');
       zone.innerHTML = `<div class="card center"><h2>${esc(courseLabel(course))} quiz</h2>
         <p>10 questions sampled from ${course.counts.questions} in your subject backend.</p>
-        <p class="mt"><button class="btn btn-grad" id="start-quiz">Start quiz</button></p></div>`;
-      $('#start-quiz').onclick = () => {
+        <div id="quiz-topics">${loadingHTML('topics')}</div>
+        <p class="mt"><button class="btn btn-grad" id="start-quiz">Start quiz</button>
+        ${dueQ.length ? '<button class="btn btn-green" id="start-wrong">Wrong answers (' + dueQ.length + ' due)</button>' : ''}</p>
+        <p class="small">Missed questions resurface next session, then after 1, 3 and 7 days. Everything free.</p></div>`;
+      let practiseTopic = '';
+      try {
+        const saved = JSON.parse(localStorage.getItem('reviseai_practise') || 'null');
+        if (saved && saved.course === courseKey(course)) practiseTopic = saved.topic || '';
+        localStorage.removeItem('reviseai_practise');
+      } catch (e) {}
+      loadCourseData(course).then(({ core }) => {
+        const el = $('#quiz-topics'); if (!el) return;
+        const topics = [...new Set(core.questions.map(q => q.topic).filter(Boolean))];
+        el.innerHTML = `<label for="quiz-topic">Topic (questions by topic)</label>
+          <select id="quiz-topic"><option value="">All topics</option>
+          ${topics.map(t => `<option ${t === practiseTopic ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+          ${practiseTopic && !topics.includes(practiseTopic)
+            ? '<p class="small mt">Practising: <strong style="color:var(--heading)">' + esc(practiseTopic) + '</strong></p>' : ''}`;
+        if (practiseTopic && !topics.includes(practiseTopic)) el.dataset.keyword = practiseTopic;
+      }).catch(() => {});
+      const startWith = wrongOnly => {
         zone.innerHTML = loadingHTML('questions');
         loadCourseData(course).then(({ core }) => {
+          let pool = core.questions;
+          if (wrongOnly) {
+            const stems = new Set(dueItems(d, course, 'question').map(o => o.text));
+            pool = pool.filter(q => stems.has(q.stem.slice(0, 300)));
+          } else {
+            const sel = $('#quiz-topic');
+            const topic = sel ? sel.value : '';
+            const keyword = ($('#quiz-topics') || {}).dataset ? $('#quiz-topics').dataset.keyword : '';
+            if (topic) pool = pool.filter(q => q.topic === topic);
+            else if (keyword) {
+              const words = keyword.toLowerCase().split(/\W+/).filter(w => w.length > 3);
+              const matched = pool.filter(q => words.some(w =>
+                (q.topic + ' ' + q.stem).toLowerCase().includes(w)));
+              if (matched.length >= 3) pool = matched;
+            }
+          }
+          if (!pool.length) { state = null; draw(); return toast('No questions for that topic yet.', 'error'); }
           const rank = q => /recall|short|define|state|name|multiple|mcq/i.test(q.type || '') ? 0 : 1;
-          const pool = shuffle(core.questions).sort((a, b) => rank(a) - rank(b));
+          pool = shuffle(pool).sort((a, b) => rank(a) - rank(b));
           state = { questions: pool.slice(0, 10), idx: 0, score: 0, revealed: false, marked: false };
           draw();
         }).catch(() => { zone.innerHTML = errorHTML('questions'); });
       };
+      $('#start-quiz').onclick = () => startWith(false);
+      const wb = $('#start-wrong');
+      if (wb) wb.onclick = () => startWith(true);
       return;
     }
     if (state.idx >= state.questions.length) {
@@ -1007,8 +1111,11 @@ function viewQuizzes(main, d) {
     const reveal = $('#reveal');
     if (reveal) reveal.onclick = () => { state.revealed = true; draw(); };
     const got = $('#got-it'), missed = $('#missed');
-    if (got) got.onclick = () => { state.score++; addXP(d, 10); saveData(d); state.marked = true; draw(); };
-    if (missed) missed.onclick = () => { state.marked = true; draw(); };
+    if (got) got.onclick = () => { state.score++; addXP(d, 10);
+      recordOutcome(d, course, 'question', q.stem, q.topic, true); saveData(d); state.marked = true; draw(); };
+    if (missed) missed.onclick = () => {
+      recordOutcome(d, course, 'question', q.stem, q.topic, false);
+      touchStreak(d); saveData(d); state.marked = true; draw(); };
     const next = $('#next-q');
     if (next) next.onclick = () => {
       state.idx++; state.revealed = false; state.marked = false;
@@ -1076,6 +1183,436 @@ function viewFriends(main, u, d) {
     toast(name + ' added to your leaderboard. 🏆', 'success');
     viewFriends(main, u, d);
   };
+}
+
+
+/* ---------------- outcomes, spaced resurface, streaks (all free) ---------------- */
+const todayStr = (offsetDays) => new Date(Date.now() + (offsetDays || 0) * 864e5).toISOString().slice(0, 10);
+function ensureData(d) {
+  d.outcomes = d.outcomes || {};           // itemKey -> outcome record
+  d.criteriaTicks = d.criteriaTicks || {}; // course|unit|code -> true
+  d.streakInfo = d.streakInfo || { freezes: 0, lastStudy: null, prevStreak: 0, repairFor: null, freezeAwarded: [] };
+  d.subtopicsDone = d.subtopicsDone || [];
+  d.quizScores = d.quizScores || [];
+  d.exams = d.exams || [];
+  d.decks = d.decks || [];
+  d.friends = d.friends || [];
+  d.activity = d.activity && d.activity.length === 7 ? d.activity : [0, 0, 0, 0, 0, 0, 0];
+  return d;
+}
+const itemId = s => { let h = 5381; s = String(s); for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
+/* Spaced schedule: miss -> resurface next session; then correct answers
+   push it out 1 day, 3 days, 7 days, 14 days. */
+const SPACED_DAYS = [0, 1, 3, 7, 14];
+function recordOutcome(d, course, kind, text, topic, correct) {
+  ensureData(d);
+  if (!course || !text) return;
+  const key = courseKey(course) + '|' + kind + '|' + itemId(text);
+  const o = d.outcomes[key] || { course: courseKey(course), courseLabel: courseLabel(course),
+    kind, text: String(text).slice(0, 300), topic: topic || '', right: 0, wrong: 0, stage: 0, due: todayStr() };
+  if (correct) {
+    o.right++;
+    o.stage = Math.min(o.stage + 1, SPACED_DAYS.length - 1);
+    o.due = todayStr(SPACED_DAYS[o.stage]);
+  } else {
+    o.wrong++;
+    o.stage = 0;
+    o.due = todayStr(); // next session
+  }
+  o.last = todayStr();
+  if (topic) o.topic = topic;
+  d.outcomes[key] = o;
+}
+function dueItems(d, course, kind) {
+  ensureData(d);
+  return Object.values(d.outcomes).filter(o =>
+    o.wrong > 0 && o.due <= todayStr() &&
+    (!course || o.course === courseKey(course)) &&
+    (!kind || o.kind === kind));
+}
+function memoryStrength(d, course) {
+  ensureData(d);
+  const items = Object.values(d.outcomes).filter(o => !course || o.course === courseKey(course));
+  if (!items.length) return null;
+  const score = items.reduce((n, o) => n + (o.stage / (SPACED_DAYS.length - 1)), 0) / items.length;
+  return { pct: Math.round(score * 100), seen: items.length,
+           due: items.filter(o => o.wrong > 0 && o.due <= todayStr()).length };
+}
+function touchStreak(d) {
+  ensureData(d);
+  const s = d.streakInfo, today = todayStr();
+  if (s.lastStudy === today) return;
+  const yesterday = todayStr(-1), twoDaysAgo = todayStr(-2);
+  if (s.lastStudy === yesterday) {
+    d.streak = (d.streak || 0) + 1;
+  } else if (s.lastStudy === twoDaysAgo && s.freezes > 0) {
+    s.freezes--; // a banked freeze covers the missed day automatically
+    d.streak = (d.streak || 0) + 1;
+    setTimeout(() => toast('A streak freeze covered yesterday — streak kept. ❄️', 'success'), 300);
+  } else if (s.lastStudy) {
+    s.prevStreak = d.streak || 0;
+    s.repairFor = yesterday; // free repair offered on the dashboard
+    d.streak = 1;
+  } else {
+    d.streak = Math.max(d.streak || 0, 1);
+  }
+  s.lastStudy = today;
+  d.lastActive = today;
+  if (d.streak > 0 && d.streak % 7 === 0 && !s.freezeAwarded.includes(d.streak)) {
+    s.freezeAwarded.push(d.streak);
+    if (s.freezes < 2) { s.freezes++; setTimeout(() => toast('7-day streak — you earned a streak freeze. ❄️', 'success'), 300); }
+  }
+  if ([3, 7, 14, 30, 60, 100].includes(d.streak)) {
+    setTimeout(() => toast(d.streak + '-day streak! Keep it going. 🔥', 'success'), 300);
+  }
+}
+function suiteNote(course) {
+  if (!course || course.level !== 'BTEC') return '';
+  const suite = course.suite || '';
+  const isAAQ = /AAQ/.test(suite) && !/RQF/.test(suite.split('AAQ')[0].slice(-30));
+  if (/AAQ/.test(suite) && /RQF/.test(suite)) {
+    return `<p class="small mt"><strong style="color:var(--heading)">Check your suite:</strong>
+      this subject has an older RQF version and a new AAQ version (from Sept 2025) with different units.
+      The notes label which is which — make sure you revise your college's version.</p>`;
+  }
+  if (isAAQ) {
+    return `<p class="small mt"><strong style="color:var(--heading)">Suite: AAQ (new from Sept 2025).</strong>
+      This replaced the older RQF subject — unit numbers differ, so don't mix resources from the old course.</p>`;
+  }
+  return `<p class="small mt"><strong style="color:var(--heading)">Suite: RQF.</strong>
+    Some colleges now teach the new AAQ version of BTEC subjects with different units — check yours is RQF before revising.</p>`;
+}
+
+/* ---------------- Coursework Criteria Coach (BTEC) ---------------- */
+function normaliseCriteria(doc) {
+  /* Defensive: criteria research files may vary in shape. Returns
+     [{number, title, aims:[{title, criteria:[{code, grade, text, evidence, examiner, failures}]}]}] */
+  if (!doc) return null;
+  const unitsRaw = doc.units || doc.criteria_by_unit || doc;
+  const units = Array.isArray(unitsRaw) ? unitsRaw : Object.values(unitsRaw || {});
+  const out = [];
+  const crit = c => ({
+    code: String(c.code || c.criterion || c.id || ''),
+    grade: String(c.grade || c.level || (String(c.code || '').match(/^[PMD]/i) || [''])[0]).toUpperCase(),
+    text: String(c.paraphrase || c.text || c.description || c.criterion_text || ''),
+    evidence: c.evidence || c.evidence_types || c.evidence_expected || '',
+    examiner: c.examiner_notes || c.examiner || c.marking_notes || '',
+    failures: c.common_failures || c.common_mistakes || c.failures || ''
+  });
+  units.forEach(u => {
+    if (!u || typeof u !== 'object') return;
+    const aimsRaw = u.learning_aims || u.learningAims || u.aims || null;
+    let aims = [];
+    if (Array.isArray(aimsRaw)) {
+      aims = aimsRaw.map(a => ({
+        title: String(a.title || a.code || a.learning_aim || 'Learning aim'),
+        criteria: (a.criteria || []).map(crit).filter(c => c.code || c.text)
+      }));
+    }
+    if (!aims.length && Array.isArray(u.criteria)) {
+      const byGrade = {};
+      u.criteria.map(crit).forEach(c => { (byGrade[c.grade || 'Criteria'] = byGrade[c.grade || 'Criteria'] || []).push(c); });
+      aims = Object.entries(byGrade).map(([g, cs]) => ({ title: g === 'P' ? 'Pass' : g === 'M' ? 'Merit' : g === 'D' ? 'Distinction' : g, criteria: cs }));
+    }
+    if (aims.some(a => a.criteria.length)) {
+      out.push({ number: u.number != null ? u.number : u.unit, title: String(u.title || ''), aims });
+    }
+  });
+  return out.length ? out : null;
+}
+const flatCriteria = unit => unit.aims.flatMap(a => a.criteria.map(c => ({ ...c, aim: a.title })));
+function viewCoursework(main, d) {
+  ensureData(d);
+  main.innerHTML = `
+    ${head('📝 Coursework Coach', 'Your BTEC assignment criteria, unit by unit — what Pass, Merit and Distinction actually need, and a draft check against them. Free, like everything here.')}
+    <div id="cw-picker"></div>
+    <div id="cw-zone" class="mt">${loadingHTML('coursework units')}</div>`;
+  mountCoursePicker($('#cw-picker'), d, course => {
+    const zone = $('#cw-zone');
+    if (course.level !== 'BTEC') {
+      zone.innerHTML = `<div class="card empty">The Coursework Coach is for BTEC assignments.
+        Pick a BTEC subject above — GCSE and A-level coursework guidance lives in Learn.</div>`;
+      return;
+    }
+    zone.innerHTML = loadingHTML(course.subject + ' units');
+    Promise.all([
+      loadCourseData(course),
+      course.criteriaPath ? fetchJSON(course.criteriaPath).catch(() => null)
+        : fetchJSON('data/criteria/' + course.slug + '.json').catch(() => null)
+    ]).then(([{ core }, criteriaDoc]) => {
+      const criteriaUnits = normaliseCriteria(criteriaDoc);
+      const internal = (core.units || []).filter(u => /internal/i.test(u.assessment || ''));
+      const units = internal.length ? internal : (core.units || []);
+      if (!units.length) { zone.innerHTML = errorHTML('units for this subject'); return; }
+      let selected = units[0];
+      function critUnit(u) {
+        if (!criteriaUnits) return null;
+        return criteriaUnits.find(cu => String(cu.number) === String(u.number)) ||
+               criteriaUnits.find(cu => cu.title && u.title && cu.title.toLowerCase().includes(u.title.toLowerCase().slice(0, 12))) || null;
+      }
+      function tickKey(u, code) { return courseKey(course) + '|U' + u.number + '|' + code; }
+      function draw() {
+        const cu = critUnit(selected);
+        const gd = (core.gradeDescriptors || {}).internal_assignment || {};
+        zone.innerHTML = `
+          <div class="card"><h2>${esc(courseLabel(course))}</h2>${suiteNote(course)}
+            <label for="cw-unit">Internal (coursework) unit</label>
+            <select id="cw-unit">${units.map(u =>
+              `<option value="${esc(u.number)}" ${String(u.number) === String(selected.number) ? 'selected' : ''}>
+                Unit ${esc(u.number)}: ${esc(u.title)}</option>`).join('')}</select>
+            ${selected.learningAims.length ? `<h3 class="mt">Learning aims</h3>
+              <ul>${selected.learningAims.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
+          </div>
+          <div class="card mt"><h2>Criteria checklist</h2>
+          ${cu ? cu.aims.map(a => `<h3 class="mt">${esc(a.title)}</h3>` + a.criteria.map(c => {
+              const ticked = !!d.criteriaTicks[tickKey(selected, c.code)];
+              return `<div class="row"><span>
+                <input type="checkbox" data-tick="${esc(c.code)}" ${ticked ? 'checked' : ''} style="width:auto;margin-right:9px">
+                <span class="badge ${c.grade === 'D' ? '' : c.grade === 'M' ? 'amber' : ''}">${esc(c.code)}</span>
+                <strong style="color:var(--heading)">${esc(c.text)}</strong>
+                ${c.evidence ? `<br><span class="small">Evidence: ${esc(Array.isArray(c.evidence) ? c.evidence.join('; ') : c.evidence)}</span>` : ''}
+                ${c.examiner ? `<br><span class="small">Examiner notes: ${esc(c.examiner)}</span>` : ''}
+                ${c.failures ? `<br><span class="small">Common failures: ${esc(Array.isArray(c.failures) ? c.failures.join('; ') : c.failures)}</span>` : ''}
+                </span></div>`;
+            }).join('')).join('') +
+            `<p class="small mt">${flatCriteria(cu).filter(c => d.criteriaTicks[tickKey(selected, c.code)]).length}
+              of ${flatCriteria(cu).length} criteria ticked for this unit.</p>`
+          : `<p>Detailed P/M/D criteria for this subject are being researched and checked right now.
+              Until they land, use the grade descriptors — this is what separates the grades:</p>
+             ${Object.entries(gd).map(([g, t]) => `<div class="row"><span>
+               <span class="badge ${g === 'Distinction' ? '' : g === 'Merit' ? 'amber' : ''}">${esc(g)}</span>
+               <span class="small">${esc(typeof t === 'string' ? t : JSON.stringify(t))}</span></span></div>`).join('')}
+             ${selected.examTechnique ? `<h3 class="mt">Unit guidance</h3><p class="small">${esc(selected.examTechnique).replace(/\n/g, '<br>')}</p>` : ''}`}
+          </div>
+          <div class="card mt"><h2>Draft check</h2>
+            <p class="small">Paste your draft and get feedback criterion by criterion: met or not yet,
+              the evidence in your words, and the next fix. <strong style="color:var(--heading)">The coach never writes
+              or rewrites your assessed work for you</strong> — it marks against the criteria like an examiner,
+              and the writing stays yours. Always follow your college's rules on AI help with coursework.</p>
+            <label for="cw-draft">Your draft</label>
+            <textarea id="cw-draft" placeholder="Paste your assignment draft for Unit ${esc(selected.number)} here…"></textarea>
+            <p class="mt"><button class="btn btn-grad" id="cw-check">Check against criteria</button></p>
+            <div id="cw-result" class="mt"></div>
+          </div>`;
+        $('#cw-unit').onchange = e => {
+          selected = units.find(u => String(u.number) === e.target.value) || units[0];
+          draw();
+        };
+        zone.querySelectorAll('[data-tick]').forEach(cb => cb.onchange = () => {
+          d.criteriaTicks[tickKey(selected, cb.dataset.tick)] = cb.checked || undefined;
+          if (!cb.checked) delete d.criteriaTicks[tickKey(selected, cb.dataset.tick)];
+          touchStreak(d); saveData(d); draw();
+        });
+        $('#cw-check').onclick = async () => {
+          const draft = $('#cw-draft').value.trim();
+          const result = $('#cw-result');
+          if (draft.length < 80) return toast('Paste a fuller draft first — at least a few paragraphs.', 'error');
+          result.innerHTML = loadingHTML('your draft check');
+          const critList = cu ? flatCriteria(cu).map(c => c.code + ' (' + c.aim + '): ' + c.text).join('\n')
+            : Object.entries(gd).map(([g, t]) => g + ': ' + (typeof t === 'string' ? t : '')).join('\n');
+          const prompt = 'COURSEWORK CRITERIA CHECK. You are an examiner giving feedback only. ' +
+            'INTEGRITY RULE: never write, rewrite or improve the student\'s assessed work, never provide sentences to copy. ' +
+            'For EACH criterion below reply: code, MET or NOT YET, a short quote from the draft as evidence (or "no evidence found"), and one next fix. ' +
+            'Finish with the grade the draft currently sits at and the single highest-value fix.\n\n' +
+            'Unit ' + selected.number + ': ' + selected.title + ' (' + courseLabel(course) + ')\nCriteria:\n' + critList +
+            '\n\nSTUDENT DRAFT:\n' + draft;
+          let reply = null;
+          try {
+            const r = await fetch('/api/tutor', {
+              method: 'POST', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ mode: 'mark', message: prompt.slice(0, 12000),
+                context: { course: courseLabel(course), snippets: [] } })
+            });
+            const j = await r.json().catch(() => null);
+            if (r.ok && j && j.reply) reply = j.reply;
+          } catch (err) { /* local fallback below */ }
+          if (!reply) {
+            /* Local fallback: keyword coverage per criterion. Honest label. */
+            const low = draft.toLowerCase();
+            const lines = cu ? flatCriteria(cu).map(c => {
+              const words = [...new Set(c.text.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/)
+                .filter(w => w.length > 4 && !STOPWORDS.has(w)))];
+              const hit = words.filter(w => low.includes(w));
+              const covered = words.length && hit.length / words.length >= 0.35;
+              return (covered ? '◐ Likely covered: ' : '○ No clear evidence yet: ') + c.code + ' — ' + c.text +
+                (hit.length ? ' (found: ' + hit.slice(0, 5).join(', ') + ')' : '');
+            }) : ['Detailed criteria for this subject are still being checked — use the grade descriptors above and tick criteria off yourself.'];
+            reply = 'Local draft check (AI examiner switches on with the tutor API key — this is keyword coverage, not real marking):\n\n' +
+              lines.join('\n') + '\n\nTick each criterion above only when you can point to the evidence in your draft.';
+          }
+          result.innerHTML = `<div class="card"><h3>Feedback</h3><p style="white-space:pre-wrap">${esc(reply)}</p></div>`;
+          addXP(d, 5); saveData(d);
+        };
+      }
+      draw();
+    }).catch(() => { zone.innerHTML = errorHTML('coursework units'); });
+  });
+}
+
+/* ---------------- Set-Task Simulator ---------------- */
+function viewSetTasks(main, d) {
+  ensureData(d);
+  main.innerHTML = `
+    ${head('⏱️ Set-Task Simulator', 'Practise external set tasks the real way: Part A research and planning, then Part B write-up under the timer.')}
+    <div id="st-picker"></div>
+    <div id="st-zone" class="mt">${loadingHTML('set tasks')}</div>`;
+  let timer = null;
+  const stopTimer = () => { if (timer) { clearInterval(timer); timer = null; } };
+  mountCoursePicker($('#st-picker'), d, course => {
+    stopTimer();
+    const zone = $('#st-zone');
+    if (course.level !== 'BTEC') {
+      zone.innerHTML = `<div class="card empty">Set tasks are a BTEC external assessment.
+        Pick a BTEC subject above — for GCSE and A-level, timed practice lives in Quizzes.</div>`;
+      return;
+    }
+    zone.innerHTML = loadingHTML(course.subject + ' set tasks');
+    loadCourseData(course).then(({ core }) => {
+      const external = (core.units || []).filter(u => /external/i.test(u.assessment || ''));
+      const units = external.length ? external : (core.units || []);
+      if (!units.length) { zone.innerHTML = errorHTML('units for this subject'); return; }
+      /* Featured templates first where they exist. */
+      const featured = { business: [2, 6], 'applied-science': [3] }[course.slug] || [];
+      units.sort((a, b) => (featured.includes(Number(b.number)) ? 1 : 0) - (featured.includes(Number(a.number)) ? 1 : 0));
+      let selected = units[0];
+      let phase = 'setup', notes = '', answer = '', secondsLeft = 0;
+      function scenarioFor(u) {
+        const pool = (core.scenarios || []).filter(s => String(s.unit) === String(u.number));
+        return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+      }
+      let scenario = scenarioFor(selected);
+      function fmt(s) { return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+      function startTimer(mins, onDone) {
+        stopTimer();
+        secondsLeft = mins * 60;
+        const tick = () => {
+          const el = $('#st-clock');
+          if (el) el.textContent = '⏱️ ' + fmt(Math.max(0, secondsLeft));
+          if (secondsLeft <= 0) { stopTimer(); onDone(); return; }
+          secondsLeft--;
+        };
+        tick();
+        timer = setInterval(tick, 1000);
+      }
+      function draw() {
+        if (phase === 'setup') {
+          zone.innerHTML = `<div class="card"><h2>${esc(courseLabel(course))}</h2>${suiteNote(course)}
+            <label for="st-unit">External unit</label>
+            <select id="st-unit">${units.map(u =>
+              `<option value="${esc(u.number)}" ${String(u.number) === String(selected.number) ? 'selected' : ''}>
+                Unit ${esc(u.number)}: ${esc(u.title)}${featured.includes(Number(u.number)) ? ' ★' : ''}</option>`).join('')}</select>
+            ${selected.examTechnique ? `<p class="small mt">${esc(selected.examTechnique.split('\n').slice(0, 3).join(' '))}</p>` : ''}
+            <p class="small mt">Practice timings (shorter than the real supervised session — build up):
+              Part A planning, then Part B write-up with your Part A notes visible, like the real task.</p>
+            <label for="st-mins">Part A / Part B minutes</label>
+            <select id="st-mins"><option value="10,20">10 / 20 (quick)</option>
+              <option value="20,40" selected>20 / 40 (standard practice)</option>
+              <option value="30,60">30 / 60 (stretch)</option></select>
+            <p class="mt"><button class="btn btn-grad" id="st-start">Start Part A</button></p></div>`;
+          $('#st-unit').onchange = e => {
+            selected = units.find(u => String(u.number) === e.target.value) || units[0];
+            scenario = scenarioFor(selected); draw();
+          };
+          $('#st-start').onclick = () => {
+            const [a, b] = $('#st-mins').value.split(',').map(Number);
+            phase = 'partA'; notes = ''; answer = '';
+            draw();
+            startTimer(a, () => { phase = 'partB'; draw(); startTimer(b, () => { phase = 'mark'; draw(); }); });
+            zone.dataset.partB = b;
+          };
+          return;
+        }
+        if (phase === 'partA') {
+          zone.innerHTML = `<div class="card"><h2>Part A — research &amp; planning</h2>
+            <p class="small">Unit ${esc(selected.number)}: ${esc(selected.title)} · <strong id="st-clock" style="color:var(--heading)"></strong></p>
+            ${scenario ? `<h3 class="mt">${esc(scenario.title)}</h3><p>${esc(scenario.scenario)}</p>`
+              : `<p>Plan for a set task on: ${selected.learningAims.map(esc).join('; ')}</p>`}
+            <label for="st-notes">Your research notes &amp; plan (visible in Part B)</label>
+            <textarea id="st-notes" style="min-height:180px" placeholder="Key findings, structure, figures, decisions…">${esc(notes)}</textarea>
+            <p class="btn-row mt"><button class="btn btn-grad" id="st-to-b">Finish Part A → start Part B</button></p></div>`;
+          $('#st-notes').oninput = e => { notes = e.target.value; };
+          $('#st-to-b').onclick = () => {
+            phase = 'partB'; draw();
+            startTimer(Number(zone.dataset.partB || 40), () => { phase = 'mark'; draw(); });
+          };
+          return;
+        }
+        if (phase === 'partB') {
+          zone.innerHTML = `<div class="card"><h2>Part B — write-up</h2>
+            <p class="small">Unit ${esc(selected.number)}: ${esc(selected.title)} · <strong id="st-clock" style="color:var(--heading)"></strong></p>
+            ${scenario ? `<p><strong style="color:var(--heading)">${esc(scenario.title)}:</strong> ${esc(scenario.scenario)}</p>` : ''}
+            <details><summary><strong style="color:var(--heading)">Your Part A notes</strong></summary>
+              <p style="white-space:pre-wrap">${esc(notes || '(no notes)')}</p></details>
+            <label for="st-answer">Your write-up</label>
+            <textarea id="st-answer" style="min-height:260px" placeholder="Write your rationale / report / plan here, using your Part A research…">${esc(answer)}</textarea>
+            <p class="btn-row mt"><button class="btn btn-grad" id="st-finish">Finish &amp; self-mark</button></p></div>`;
+          $('#st-answer').oninput = e => { answer = e.target.value; };
+          $('#st-finish').onclick = () => { stopTimer(); phase = 'mark'; draw(); };
+          return;
+        }
+        /* self-mark */
+        const gd = core.gradeDescriptors || {};
+        const setTask = gd.external_set_task || gd.set_task || gd.externally_set_task || {};
+        const qs = (core.questions || []).filter(q =>
+          q.topic && String(q.topic).toLowerCase().includes('unit ' + selected.number)).slice(0, 6);
+        zone.innerHTML = `<div class="card"><h2>Self-mark — Unit ${esc(selected.number)}</h2>
+          <p class="small">Your write-up: ${answer.trim().split(/\s+/).filter(Boolean).length} words.
+            Mark honestly against the grade descriptors:</p>
+          ${Object.entries(setTask).map(([g, t]) => `<div class="row"><span>
+            <span class="badge ${g === 'Distinction' ? '' : g === 'Merit' ? 'amber' : ''}">${esc(g)}</span>
+            <span class="small">${esc(typeof t === 'string' ? t : JSON.stringify(t))}</span></span></div>`).join('')}
+          ${qs.length ? `<h3 class="mt">Marking points to check against</h3>` + qs.map(q =>
+            `<p><strong style="color:var(--heading)">${esc(q.stem)}</strong></p>
+             <ul>${q.markingPoints.map(m => `<li>${esc(m)}</li>`).join('')}</ul>`).join('') : ''}
+          <details><summary><strong style="color:var(--heading)">Your write-up</strong></summary>
+            <p style="white-space:pre-wrap">${esc(answer)}</p></details>
+          <p class="btn-row mt">
+            <button class="btn btn-ghost" id="st-weak">Below Pass — practise more</button>
+            <button class="btn btn-green" id="st-pass">Pass or above (+20 XP)</button>
+            <button class="btn btn-ghost" id="st-again">Run it again</button></p></div>`;
+        const finish = ok => {
+          recordOutcome(d, course, 'set-task', 'Unit ' + selected.number + ' set task: ' + selected.title,
+            'Unit ' + selected.number + ': ' + selected.title, ok);
+          if (ok) addXP(d, 20); else touchStreak(d);
+          saveData(d);
+          toast(ok ? '+20 XP — set task complete. ⏱️' : 'Logged — it will resurface in Wrong Answers.', 'success');
+          phase = 'setup'; draw();
+        };
+        $('#st-pass').onclick = () => finish(true);
+        $('#st-weak').onclick = () => finish(false);
+        $('#st-again').onclick = () => { phase = 'setup'; draw(); };
+      }
+      draw();
+    }).catch(() => { zone.innerHTML = errorHTML('set tasks'); });
+  });
+}
+
+/* ---------------- readiness by unit (dashboard) ---------------- */
+function readinessRows(d, course, core) {
+  ensureData(d);
+  const outcomes = Object.values(d.outcomes).filter(o => o.course === courseKey(course));
+  return core.topics.map(t => {
+    const subTotal = t.subtopics.length;
+    const subDone = t.subtopics.filter(st =>
+      d.subtopicsDone.includes(course.level + ':' + course.slug + ':' + st.title)).length;
+    const rel = outcomes.filter(o => o.topic && (
+      o.topic.toLowerCase().includes(t.title.toLowerCase().slice(0, 14)) ||
+      t.title.toLowerCase().includes(String(o.topic).toLowerCase().slice(0, 14))));
+    const attempts = rel.reduce((n, o) => n + o.right + o.wrong, 0);
+    const accuracy = attempts ? rel.reduce((n, o) => n + o.right, 0) / attempts : null;
+    const ticked = Object.keys(d.criteriaTicks).filter(k =>
+      k.startsWith(courseKey(course) + '|') &&
+      t.title.toLowerCase().includes('unit ' + (k.split('|')[1] || '').replace('U', ''))).length;
+    let pct = null;
+    const parts = [];
+    if (accuracy !== null) parts.push(accuracy);
+    if (subTotal) parts.push(subDone / subTotal);
+    if (ticked) parts.push(Math.min(1, ticked / 8));
+    if (parts.length && (attempts || subDone || ticked)) {
+      pct = Math.round(parts.reduce((a, b) => a + b, 0) / parts.length * 100);
+    }
+    return { title: t.title, pct, attempts, subDone, subTotal };
+  });
 }
 
 /* Boot: restore Supabase session (if configured) before first render so

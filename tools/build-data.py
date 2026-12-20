@@ -207,6 +207,23 @@ def slim_core(doc, level, slug):
         elif isinstance(p, str):
             practicals.append({"name": p, "detail": ""})
     topics = collect_topics(doc)
+    units, scenarios = [], []
+    for unit in doc.get("units") or []:  # BTEC unit map for coursework/set-task pages
+        if not isinstance(unit, dict):
+            continue
+        title = text(unit.get("title"), 200)
+        units.append({
+            "number": unit.get("number"),
+            "title": title,
+            "assessment": text(unit.get("assessment_type"), 80),
+            "learningAims": text_list(unit.get("learning_aims"), 400),
+            "examTechnique": text(unit.get("exam_technique"), 1500),
+        })
+        for sc in unit.get("scenarios") or []:
+            if isinstance(sc, dict) and (sc.get("scenario") or sc.get("title")):
+                scenarios.append({"unit": unit.get("number"), "unitTitle": title,
+                                  "title": text(sc.get("title"), 200),
+                                  "scenario": text(sc.get("scenario"), 2000)})
     return {
         "subject": text(doc.get("subject"), 120) or slug.replace("-", " ").title(),
         "level": level,
@@ -219,6 +236,11 @@ def slim_core(doc, level, slug):
         "formulas": formulas,
         "practicals": practicals,
         "aiRules": text_list(doc.get("ai_generation_rules")),
+        "suite": text(doc.get("suite"), 400),
+        "units": units,
+        "scenarios": scenarios,
+        "gradeDescriptors": {k: (v if isinstance(v, dict) else text(v, 1000))
+                             for k, v in (doc.get("grade_descriptors") or {}).items()},
     }
 
 
@@ -341,6 +363,12 @@ def main():
         core = slim_core(doc, "BTEC", slug)
         data_path = f"data/btec/{slug}.json"
         write(REPO / data_path, core)
+        # Coursework criteria (researched separately; may not exist yet).
+        criteria_doc = load(slug_dir / "backend" / "criteria.json")
+        criteria_path = None
+        if criteria_doc:
+            criteria_path = f"data/criteria/{slug}.json"
+            write(REPO / criteria_path, criteria_doc)
         overlay_path = f"data/overlays/btec/pearson-btec/{slug}.json"
         write(REPO / overlay_path, {
             "level": "BTEC", "board": "pearson-btec", "boardLabel": "Pearson BTEC",
@@ -355,6 +383,7 @@ def main():
             "subject": core["subject"], "slug": slug, "specCode": None,
             "offered": True, "counts": counts(core),
             "dataPath": data_path, "overlayPath": overlay_path,
+            "criteriaPath": criteria_path, "suite": core.get("suite", ""),
         })
 
     catalog.sort(key=lambda c: (c["level"], c["board"], c["subject"]))
