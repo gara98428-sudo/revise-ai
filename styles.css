@@ -1065,3 +1065,44 @@ h1{letter-spacing:-.03em} h2{letter-spacing:-.025em} h3{letter-spacing:-.015em}
   .rb-demo-check path{animation:none;stroke-dashoffset:0}
   .rb-demo-tabs button,.rb-faq summary::after{transition:none}
 }
+
+/* ---- Study Engine (20 Dec 2026) ---- */
+.se-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.se-head .small{flex:1;min-width:140px}
+.se-prompt{font-size:clamp(20px,3.4vw,27px);line-height:1.3;margin:8px 0 14px}
+.se-option{text-align:left}
+.se-key{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;
+  border-radius:8px;background:var(--muted);font-size:13px;font-weight:800;margin-right:8px}
+.se-pills{margin-top:16px}
+.se-explain{margin-top:14px;padding:16px;border:1px solid var(--rb-hair);
+  border-radius:20px;background:var(--card2)}
+.se-ai-reply p{margin:0 0 8px}
+.se-verdict{margin-top:14px}
+@keyframes se-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.se-shake{animation:se-shake .3s ease}
+.se-settings{margin:12px 0;padding:16px}
+.se-set-row{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:600}
+.se-set-row input{width:22px;height:22px;min-height:22px}
+.se-match-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.se-match-grid .option{margin:8px 0;min-height:52px}
+@media(max-width:560px){.se-match-grid{gap:8px}.se-match-grid .option{font-size:14px;padding:12px}}
+.se-complete{padding:28px 22px}
+.se-daily{margin-top:16px}
+.se-path-head{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.se-path-head .rb-ring-wrap{width:72px;height:72px}
+.se-path-head .rb-ring{width:72px;height:72px}
+.se-path-head .rb-ring-num{font-size:17px}
+.se-path-row{align-items:center;gap:14px}
+.se-path-ring .rb-ring-wrap{width:56px;height:56px}
+.se-path-ring .rb-ring{width:56px;height:56px}
+.se-path-ring .rb-ring-num{font-size:14px}
+.se-lesson-text{font-size:17px;line-height:1.65}
+.se-keypoint{padding:14px 16px;border-radius:16px;background:var(--tile-green);margin-top:14px}
+.se-cites{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}
+.se-follow-chips{margin:2px 0 4px}
+.msg ul{margin:6px 0;padding-left:20px}
+.msg code{background:var(--muted);border-radius:6px;padding:1px 6px}
+details.card summary{cursor:pointer;min-height:44px;display:flex;align-items:center}
+@media (prefers-reduced-motion: reduce){
+  .se-shake{animation:none}
+}

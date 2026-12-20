@@ -1,0 +1,264 @@
+// Study Engine tests: pure round generation against real BTEC Business
+// data + DOM-stub render checks for /auth and dashboard.
+// Run: node tools/test-study-engine.mjs
+import assert from 'node:assert';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const appSrc = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+const backendSrc = fs.readFileSync(path.join(root, 'backend.js'), 'utf8');
+
+let passed = 0;
+const ok = (name, fn) => Promise.resolve().then(fn)
+  .then(() => { passed++; console.log('ok -', name); });
+
+/* ---------- DOM stub ---------- */
+const ALL_HTML = [];
+function makeEl() {
+  const el = {
+    children: [], dataset: {}, value: '', textContent: '',
+    style: { setProperty() {} }, offsetWidth: 100, offsetHeight: 50,
+    scrollHeight: 500, scrollTop: 0, clientHeight: 400, isConnected: true,
+    classList: { _s: new Set(),
+      add(...c) { c.forEach(x => this._s.add(x)); },
+      remove(...c) { c.forEach(x => this._s.delete(x)); },
+      toggle(c, force) { if (force) this._s.add(c); else this._s.delete(c); },
+      contains(c) { return this._s.has(c); } },
+    addEventListener() {}, removeEventListener() {},
+    setAttribute() {}, getAttribute() { return null; },
+    appendChild(c) { el.children.push(c); return c; },
+    insertBefore(c) { el.children.unshift(c); return c; },
+    prepend(c) { el.children.unshift(c); }, append(c) { el.children.push(c); },
+    firstChild: null, scrollLeft: 0,
+    after() {}, before() {}, remove() {}, focus() {}, select() {},
+    scrollIntoView() {}, click() { if (el.onclick) el.onclick({ target: el }); },
+    querySelector() { return makeEl(); },
+    querySelectorAll() { return []; },
+    closest() { return null; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 100, height: 40 }; },
+    setPointerCapture() {}
+  };
+  let html = '';
+  Object.defineProperty(el, 'innerHTML', {
+    get: () => html, set: v => { html = String(v); ALL_HTML.push(html); }
+  });
+  return el;
+}
+
+function boot(pathname, search, seedUser) {
+  const appEl = makeEl();
+  const store = new Map();
+  if (seedUser) {
+    store.set('reviseai_session', JSON.stringify({ email: 'a@school.com' }));
+    store.set('reviseai_users', JSON.stringify({
+      'a@school.com': { name: 'Alex Smith', email: 'a@school.com' } }));
+    store.set('reviseai_data_a@school.com', JSON.stringify({
+      xp: 40, streak: 2, activity: [0, 0, 0, 0, 0, 0, 10], exams: [],
+      quizScores: [], subtopicsDone: [], course: { level: 'BTEC', board: 'pearson-btec', slug: 'business' },
+      courses: [], friends: [], outcomes: {}, criteriaTicks: {},
+      streakInfo: { freezes: 0, lastStudy: null, prevStreak: 0, repairFor: null, freezeAwarded: [] },
+      decks: [], onboarding: { completed: true, dailyGoalMins: 20 },
+      lastActivity: null, prefs: {}
+    }));
+  }
+  const sandbox = {
+    console, setTimeout, clearTimeout, setInterval, clearInterval,
+    URLSearchParams, Map, Set, Promise, JSON, Math, Date, Object, Array,
+    String, Number, Boolean, RegExp, Error,
+    performance: { now: () => Date.now() },
+    requestAnimationFrame: f => f(),
+    IntersectionObserver: class { observe() {} disconnect() {} unobserve() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    localStorage: {
+      getItem: k => store.has(k) ? store.get(k) : null,
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: k => store.delete(k)
+    },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { pathname, search: search || '', hash: '',
+      origin: 'https://reviseaii.co.uk',
+      href: 'https://reviseaii.co.uk' + pathname + (search || '') },
+    history: { pushState() {}, replaceState() {} },
+    navigator: {},
+    fetch: async url => {
+      const p = String(url).replace(/^\//, '');
+      if (p.startsWith('api/')) {
+        return { ok: true, status: 200,
+          json: async () => ({ supabaseUrl: null, supabaseAnonKey: null, aiConfigured: false }) };
+      }
+      const file = path.join(root, p);
+      const body = JSON.parse(fs.readFileSync(file, 'utf8'));
+      return { ok: true, status: 200, json: async () => body };
+    },
+    document: {
+      querySelector: s => (s === '#app' ? appEl : makeEl()),
+      querySelectorAll: () => [],
+      createElement: () => makeEl(),
+      createDocumentFragment: () => makeEl(),
+      addEventListener() {}, removeEventListener() {},
+      documentElement: Object.assign(makeEl(), { dataset: { theme: 'light' } }),
+      body: makeEl()
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.window.addEventListener = () => {};
+  sandbox.window.matchMedia = sandbox.matchMedia;
+  sandbox.window.scrollTo = () => {};
+  sandbox.window.innerHeight = 800;
+  sandbox.REVISEAI_ASSETS = {};
+  vm.createContext(sandbox);
+  vm.runInContext(backendSrc, sandbox, { filename: 'backend.js' });
+  vm.runInContext(appSrc, sandbox, { filename: 'app.js' });
+  return { sandbox, appEl };
+}
+const tick = () => new Promise(r => setTimeout(r, 80));
+
+/* ---------- render checks ---------- */
+await ok('auth login renders form', async () => {
+  const { appEl } = boot('/auth', '?mode=login', false);
+  await tick();
+  assert.match(appEl.innerHTML, /Welcome back/);
+  assert.match(appEl.innerHTML, /f-email/);
+});
+await ok('auth signup renders form', async () => {
+  const { appEl } = boot('/auth', '?mode=signup', false);
+  await tick();
+  assert.match(appEl.innerHTML, /f-name/);
+  assert.match(appEl.innerHTML, /Everything free/);
+});
+await ok('dashboard renders jump/daily/path', async () => {
+  ALL_HTML.length = 0;
+  boot('/app', '', true);
+  await tick(); await tick(); await tick();
+  const all = ALL_HTML.join('\n');
+  assert.match(all, /Daily quest/);
+  assert.match(all, /Your subject path/);
+  assert.match(all, /Start studying|Jump back in/);
+  assert.match(all, /Unit 1: Exploring Business/);
+});
+await ok('landing renders', async () => {
+  const { appEl } = boot('/', '', false);
+  await tick();
+  assert.match(appEl.innerHTML, /Plan smarter/);
+});
+
+/* ---------- pure engine logic vs real data ---------- */
+const { sandbox } = boot('/', '', false);
+await tick();
+const SE = sandbox.StudyEngine;
+assert.ok(SE, 'StudyEngine exposed');
+const core = JSON.parse(fs.readFileSync(path.join(root, 'data/btec/business.json'), 'utf8'));
+const course = { level: 'BTEC', board: 'pearson-btec', boardLabel: 'Pearson BTEC',
+  subject: 'Business', slug: 'business' };
+const pool = SE.seBuildItems(core);
+const emptyD = { outcomes: {}, prefs: {}, onboarding: { dailyGoalMins: 20 } };
+
+await ok('item pool built from glossary/keypoints/misconceptions/flashcards/questions', () => {
+  const kinds = {};
+  pool.forEach(i => { kinds[i.kind] = (kinds[i.kind] || 0) + 1; });
+  console.log('   pool:', kinds);
+  assert.ok(kinds.term >= 40 && kinds.keypoint >= 50 &&
+    kinds.misconception >= 20 && kinds.flashcard >= 200 && kinds.question >= 100);
+});
+
+await ok('round generates 10+ valid questions with answers in options', () => {
+  for (let trial = 0; trial < 25; trial++) {
+    const q = SE.seBuildRound(emptyD, course, pool, { count: 10 });
+    assert.ok(q.length >= 10, 'round length ' + q.length);
+    for (const question of q) {
+      assert.ok(question.format, 'format present');
+      if (question.format === 'mcq') {
+        assert.ok(question.options.length >= 3);
+        assert.ok(question.options.includes(question.answer),
+          'answer among options: ' + question.prompt);
+        assert.equal(new Set(question.options.map(o => SE.seNorm(o))).size,
+          question.options.length, 'distractors distinct');
+      }
+      if (question.format === 'matching') {
+        assert.ok(question.pairs.length >= 4);
+        question.pairs.forEach(p => assert.ok(p.left && p.right));
+      }
+      if (['typed', 'cloze', 'truefalse'].includes(question.format)) {
+        assert.ok(question.answer, 'answer present for ' + question.format);
+      }
+    }
+  }
+});
+
+await ok('escalation: stage0 MCQ-ish, stage2 typed/cloze', () => {
+  const terms = pool.filter(i => i.kind === 'term');
+  const gloss = terms.map(i => i.term);
+  let mcq = 0, typedOrCloze = 0;
+  for (const t of terms.slice(0, 30)) {
+    const q0 = SE.seMakeQuestion(t, pool, gloss, 0, {});
+    if (q0 && (q0.format === 'mcq' || q0.format === 'truefalse')) mcq++;
+    const q2 = SE.seMakeQuestion(t, pool, gloss, 2, {});
+    if (q2 && (q2.format === 'typed' || q2.format === 'cloze')) typedOrCloze++;
+  }
+  assert.ok(mcq >= 25, 'stage0 recognition formats: ' + mcq);
+  assert.ok(typedOrCloze >= 25, 'stage2 recall formats: ' + typedOrCloze);
+});
+
+await ok('typed grading accepts typo/case, rejects wrong', () => {
+  assert.equal(SE.seGradeTyped('limited liabilty', 'Limited liability'), true);
+  assert.equal(SE.seGradeTyped('LIMITED LIABILITY', 'Limited liability'), true);
+  assert.equal(SE.seGradeTyped('the stakeholder', 'Stakeholder'), true);
+  assert.equal(SE.seGradeTyped('unlimited liability', 'Limited liability'), false);
+  assert.equal(SE.seGradeTyped('banana', 'Stakeholder'), false);
+  assert.equal(SE.seGradeTyped('', 'Stakeholder'), false);
+});
+
+await ok('cloze blanks a real term', () => {
+  const cz = SE.seCloze('A stakeholder is anyone affected by a business.',
+    ['stakeholder', 'limited liability']);
+  assert.ok(cz && cz.text.includes('_____') && /stakeholder/i.test(cz.answer));
+});
+
+await ok('mastery derives from outcomes, unseen = 0', () => {
+  assert.equal(SE.seMastery(emptyD, course, pool), 0);
+  const d = { outcomes: {}, prefs: {}, xp: 0, streak: 0,
+    activity: [0,0,0,0,0,0,0],
+    streakInfo: { freezes: 0, lastStudy: null, prevStreak: 0, repairFor: null, freezeAwarded: [] } };
+  const terms = pool.filter(i => i.kind === 'term').slice(0, 40);
+  sandbox.__d = d; sandbox.__course = course; sandbox.__terms = terms;
+  vm.runInContext('__terms.forEach(i => { recordOutcome(__d, __course, "term", i.term, i.topic, true, {typed:true}); recordOutcome(__d, __course, "term", i.term, i.topic, true, {typed:true}); })', sandbox);
+  assert.ok(SE.seMastery(d, course, pool) > 50,
+    'mastery after typed corrects: ' + SE.seMastery(d, course, pool));
+});
+
+await ok('settings can disable typed/matching', () => {
+  const q = SE.seBuildRound(emptyD, course, pool,
+    { count: 10, settings: { typed: false, matching: false } });
+  assert.ok(!q.some(x => x.format === 'typed' || x.format === 'matching'));
+});
+
+await ok('topic round stays on topic when pool allows', () => {
+  const topic = core.topics[0].title;
+  const q = SE.seBuildRound(emptyD, course, pool, { count: 8, topic });
+  const onTopic = q.filter(x => x.format === 'matching' ||
+    x.item.topic === topic).length;
+  assert.ok(onTopic >= Math.ceil(q.length * 0.6),
+    `on-topic ${onTopic}/${q.length} for ${topic}`);
+});
+
+await ok('study/learn/quizzes/tutor views render', async () => {
+  for (const [pathName, needle] of [
+    ['/app/flashcards', /Study your subject|Start studying/],
+    ['/app/learn', /Unit 1: Exploring Business|Glossary reference/],
+    ['/app/quizzes', /Study round|Test mode/],
+    ['/app/tutor', /AI Tutor|Quiz me/]
+  ]) {
+    ALL_HTML.length = 0;
+    boot(pathName, '', true);
+    await tick(); await tick(); await tick();
+    assert.match(ALL_HTML.join('\n'), needle, pathName);
+  }
+});
+
+console.log('\n' + passed + ' study-engine tests passed');
+
+process.exit(0);

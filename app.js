@@ -775,7 +775,8 @@ function emptyState() {
     course: null, courses: [], friends: [],
     outcomes: {}, criteriaTicks: {},
     streakInfo: { freezes: 0, lastStudy: null, prevStreak: 0, repairFor: null, freezeAwarded: [] },
-    decks: [], onboarding: null, lastActivity: null, prefs: {}
+    decks: [], onboarding: null, lastActivity: null, prefs: {},
+    starred: {}, studySettings: null, dailyQuest: null, matchBest: {}, lessonProgress: {}
   };
 }
 function data() {
@@ -1524,13 +1525,13 @@ const RB_NAV_ICONS = {
 };
 const NAV = [
   ['/app', RB_NAV_ICONS.home, 'Dashboard'], ['/app/planner', RB_NAV_ICONS.target, 'Exam Ready'],
-  ['/app/flashcards', RB_NAV_ICONS.layers, 'Flashcards'], ['/app/learn', RB_NAV_ICONS.book, 'Learn'],
+  ['/app/flashcards', RB_NAV_ICONS.layers, 'Study'], ['/app/learn', RB_NAV_ICONS.book, 'Learn'],
   ['/app/tutor', RB_NAV_ICONS.sparkle, 'AI Tutor'], ['/app/quizzes', RB_NAV_ICONS.help, 'Quizzes'],
   ['/app/coursework', RB_NAV_ICONS.pen, 'Coursework Coach'], ['/app/set-tasks', RB_NAV_ICONS.clock, 'Set Tasks'],
   ['/app/friends', RB_NAV_ICONS.trophy, 'Friends']
 ];
 const BOTTOM_NAV = [
-  ['/app', RB_NAV_ICONS.home, 'Dashboard'], ['/app/flashcards', RB_NAV_ICONS.layers, 'Flashcards'],
+  ['/app', RB_NAV_ICONS.home, 'Dashboard'], ['/app/flashcards', RB_NAV_ICONS.layers, 'Study'],
   ['/app/learn', RB_NAV_ICONS.book, 'Learn'], ['/app/quizzes', RB_NAV_ICONS.help, 'Quizzes']
 ];
 const MORE_NAV = [
@@ -1637,22 +1638,45 @@ function viewDashboard(main, u, d) {
   const daysLeft = nextExam ? Math.max(0, Math.ceil((new Date(nextExam.date) - Date.now()) / 864e5)) : null;
   ensureData(d);
   const la = d.lastActivity;
-  const dueCount = dueItems(d, null, null).length;
+  const dueList = dueItems(d, null, null);
+  const dueCount = dueList.length;
+  const dailyDone = seDailyCount(d), dailyTarget = seDailyTarget(d);
+  const jumpHref = (() => {
+    if (!la) return '/app/flashcards?autostart=1';
+    const meta = la.meta || {};
+    if (la.path === '/app/flashcards' || la.type === 'study' || la.type === 'deck') {
+      return '/app/flashcards?autostart=1' +
+        (meta.topic ? '&topic=' + encodeURIComponent(meta.topic) : '') +
+        (meta.mode === 'flip' ? '&mode=flip' : '');
+    }
+    if (la.path === '/app/quizzes') {
+      return '/app/quizzes' + (meta.topic ? '?topic=' + encodeURIComponent(meta.topic) : '');
+    }
+    return la.path || '/app/flashcards?autostart=1';
+  })();
   main.innerHTML = `
     ${head('Hey, ' + esc(u.name.split(' ')[0]), 'Here is your revision at a glance. Keep the streak alive.')}
     <p class="small"><span class="sync-pill" id="sync-indicator">${esc(syncStatusLabel())}</span></p>
     <div class="card continue-card">
-      <h2>${la ? 'Continue where you left off' : 'Ready when you are'}</h2>
-      <p>${la ? esc(la.label) : 'Pick a subject and start your first lesson, deck or quiz — everything is free.'}
-        ${dueCount ? '<span class="badge red badge-pop" id="due-badge">' + dueCount + ' wrong answer' + (dueCount > 1 ? 's' : '') + ' due</span>' : ''}
+      <h2>${la ? 'Jump back in' : 'Ready when you are'}</h2>
+      <p>${la ? esc(la.label) : 'Start your first study round — mixed questions, misses come back, everything free.'}
         ${d.streakInfo && d.streakInfo.freezes ? '<span class="badge badge-pop">' + d.streakInfo.freezes + ' streak freeze' + (d.streakInfo.freezes > 1 ? 's' : '') + ' banked</span>' : ''}</p>
       <p class="btn-row">
-        <a class="btn btn-grad btn-lg" href="${la ? esc(la.path) : '/app/learn'}" data-link>${la ? 'Continue studying' : 'Start studying'}</a>
-        <a class="btn btn-ghost btn-sm" href="/app/quizzes" data-link>Practise</a>
+        <a class="btn btn-grad btn-lg" href="${esc(jumpHref)}" data-link>${la ? 'Continue studying' : 'Start studying'}</a>
         <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Lessons</a>
-        <a class="btn btn-ghost btn-sm" href="/app/flashcards" data-link>Flashcards</a>
+        <a class="btn btn-ghost btn-sm" href="/app/quizzes?mode=test" data-link>Test mode</a>
+        <a class="btn btn-ghost btn-sm" href="/app/quizzes?mode=match" data-link>Match</a>
       </p>
+      <div class="se-daily">
+        <p class="small"><strong style="color:var(--heading)">Daily quest:</strong>
+          ${Math.min(dailyDone, dailyTarget)}/${dailyTarget} questions
+          ${dailyDone >= dailyTarget ? '· done for today 🎉' : ''}
+          ${dueCount ? '· <strong style="color:var(--heading)">' + dueCount + ' due today</strong> across your subjects' : ''}</p>
+        <div class="bar"><i style="width:${Math.min(100, dailyDone / dailyTarget * 100)}%"></i></div>
+        ${dueCount ? '<p class="btn-row mt"><a class="btn btn-green btn-sm" href="/app/quizzes?due=1" data-link>Review due items</a></p>' : ''}
+      </div>
     </div>
+    <div class="card mt"><h2>Your subject path</h2><div id="subject-path">${loadingHTML('your subject path')}</div></div>
     <div class="stats mt">
       <div class="card stat"><div class="num"><span data-count-key="streak">0</span></div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
       <div class="card stat"><div class="num"><span data-count-key="xp">0</span></div><div class="lbl">Total XP</div></div>
@@ -1709,6 +1733,21 @@ function viewDashboard(main, u, d) {
     const course = currentCourse(d, catalog);
     return loadCourseData(course).then(({ core }) => {
       const el = $('#readiness'); if (!el) return;
+      const pool = seBuildItems(core);
+      const pathEl = $('#subject-path');
+      if (pathEl) {
+        pathEl.innerHTML = `<p class="small">${esc(courseLabel(course))} · mastery ${seMastery(d, course, pool)}%</p>` +
+          core.topics.map(t => {
+            const m = seMastery(d, course, pool.filter(i => i.topic === t.title));
+            return `<div class="row se-path-row"><span class="se-path-ring">${rbRingHTML(m, esc(t.title) + ' mastery')}</span>
+              <span style="flex:1"><strong style="color:var(--heading)">${esc(t.title)}</strong><br>
+              <span class="small">${m}% mastery · ${t.subtopics.length} lessons</span></span>
+              <span class="btn-row"><a class="btn btn-green btn-sm" href="/app/flashcards?autostart=1&topic=${encodeURIComponent(t.title)}" data-link>Study</a>
+              <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Lessons</a>
+              ${course.level === 'BTEC' ? '<a class="btn btn-ghost btn-sm" href="/app/coursework" data-link>Coursework</a>' : ''}</span></div>`;
+          }).join('');
+        pathEl.querySelectorAll('[data-rb-ring]').forEach(r => rbSetRing(r, Number(r.dataset.rbRing) || 0));
+      }
       const rows = readinessRows(d, course, core);
       const scored = rows.filter(r => r.pct !== null).sort((a, b) => a.pct - b.pct);
       const ms = memoryStrength(d, course);
@@ -1722,10 +1761,11 @@ function viewDashboard(main, u, d) {
       rbSetRing(main.querySelector('.rb-dash-ring [data-rb-ring]'),rbAvg);
       const rbLbl=$('#rb-ready-label'); if(rbLbl) rbLbl.textContent='Average across '+scored.length+' scored units in '+courseLabel(course)+'. Weakest units first, below.';
       el.innerHTML = `<p class="small">${esc(courseLabel(course))}${ms ? ' · Memory Strength ' + ms.pct + '%' : ''}
-        ${ms && ms.due ? ' · <a href="/app/flashcards" data-link>' + ms.due + ' wrong answers due</a>' : ''}</p>` +
+        ${ms && ms.due ? ' · <a href="/app/quizzes?due=1" data-link>' + ms.due + ' due today</a>' : ''}</p>` +
         scored.slice(0, 6).map(r => `<div class="row"><span><strong style="color:var(--heading)">${esc(r.title)}</strong><br>
-          <span class="small">${r.subDone}/${r.subTotal} topics read${r.attempts ? ' · ' + r.attempts + ' answers' : ''}</span></span>
-          <span class="badge badge-pop ${r.pct < 40 ? 'red' : r.pct < 70 ? 'amber' : ''}" data-rb-num="${r.pct}" data-rb-suffix="%">0%</span></div>
+          <span class="small">${r.subDone}/${r.subTotal} lessons${r.attempts ? ' · ' + r.attempts + ' answers' : ''}</span></span>
+          <span><span class="badge badge-pop ${r.pct < 40 ? 'red' : r.pct < 70 ? 'amber' : ''}" data-rb-num="${r.pct}" data-rb-suffix="%">0%</span>
+          <a class="btn btn-green btn-sm" href="/app/flashcards?autostart=1&topic=${encodeURIComponent(r.title)}" data-link>Study</a></span></div>
           <div class="bar"><i style="width:${r.pct}%"></i></div>`).join('');
     });
   }).catch(() => { const el = $('#readiness'); if (el) el.innerHTML = errorHTML('readiness'); });
@@ -1869,6 +1909,1308 @@ function viewPlanner(main, d) {
 }
 
 /* ---------------- flashcards ---------------- */
+
+/* ================================================================
+   STUDY ENGINE — one question loop for Learn / Flashcards / Quizzes
+   (Gizmo/Quizlet study, 20 Dec 2026). Formats generated from the
+   existing backend: glossary, keyPoints, misconceptions,
+   flashcards, exam questions. Everything free, no hearts/lockout.
+   Pure logic first (testable in Node via tools/test-study-engine.mjs),
+   then the round/flip/test/match/lesson UI.
+   ================================================================ */
+const SE_FORMATS = ['mcq', 'cloze', 'typed', 'truefalse', 'matching', 'exam'];
+function seDefaultSettings() {
+  return { mcq: true, cloze: true, typed: true, truefalse: true,
+           matching: true, exam: true, hideOptions: false };
+}
+function seNorm(s) {
+  return String(s == null ? '' : s).toLowerCase()
+    .replace(/[’']/g, '').replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ').trim()
+    .replace(/^(the|a|an) /, '');
+}
+function seEditDist(a, b) {
+  const m = a.length, n = b.length;
+  if (!m) return n; if (!n) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+/* Forgiving typed grading: case/punctuation/articles ignored, small
+   typos accepted, aliases/synonyms accepted, word order for short
+   answers tolerated. Conceptually different answers still fail. */
+function seGradeTyped(input, answer, aliases) {
+  const got = seNorm(input);
+  if (!got) return false;
+  const cands = [answer].concat(aliases || []).map(seNorm).filter(Boolean);
+  for (const want of cands) {
+    if (got === want) return true;
+    const gw = got.split(' '), ww = want.split(' ');
+    if (gw.length === ww.length && gw.slice().sort().join(' ') === ww.slice().sort().join(' ')) return true;
+    const tol = want.length <= 4 ? 0 : want.length <= 22 ? 1 : 2;
+    if (tol && Math.abs(got.length - want.length) <= tol && seEditDist(got, want) <= tol) return true;
+    /* contained key phrase: "it is limited liability" for "limited liability" */
+    if (want.length >= 5 && (' ' + got + ' ').includes(' ' + want + ' ')) return true;
+  }
+  return false;
+}
+function seAliasesFor(term) {
+  const t = String(term || '');
+  const out = [];
+  const paren = t.match(/\(([^)]+)\)/);
+  if (paren) { out.push(paren[1]); out.push(t.replace(/\s*\([^)]+\)/, '')); }
+  t.split(/\s*\/\s*/).forEach(p => { if (p && p !== t) out.push(p); });
+  return out;
+}
+function seFindTopic(core, text) {
+  const hay = String(text || '').toLowerCase();
+  if (!hay) return { topic: '', subtopic: '' };
+  for (const t of core.topics || []) {
+    for (const st of t.subtopics || []) {
+      const blob = (st.title + ' ' + (st.keyPoints || []).join(' ') + ' ' + st.notes).toLowerCase();
+      if (blob.includes(hay)) return { topic: t.title, subtopic: st.title };
+    }
+  }
+  return { topic: '', subtopic: '' };
+}
+/* Build the item pool for a course core. Item:
+   {id, kind, term, definition, prompt, answer, topic, subtopic,
+    explain, aliases, outcomeKind, outcomeText, marks, markingPoints,
+    modelAnswer} */
+function seBuildItems(core) {
+  const items = [];
+  const gloss = core.glossary || [];
+  gloss.forEach(g => {
+    if (!g.term || !g.definition) return;
+    const where = seFindTopic(core, g.term);
+    items.push({
+      id: 'term:' + itemId(g.term), kind: 'term',
+      term: g.term, definition: g.definition,
+      prompt: g.term, answer: g.definition,
+      topic: where.topic, subtopic: where.subtopic,
+      explain: g.term + ' — ' + g.definition + (g.example ? ' Example: ' + g.example : ''),
+      aliases: seAliasesFor(g.term),
+      outcomeKind: 'term', outcomeText: g.term
+    });
+  });
+  (core.topics || []).forEach(t => (t.subtopics || []).forEach(st => {
+    (st.keyPoints || []).forEach(kp => {
+      if (!kp || kp.length < 8) return;
+      items.push({
+        id: 'kp:' + itemId(t.title + st.title + kp), kind: 'keypoint',
+        term: '', definition: kp, prompt: kp, answer: kp,
+        topic: t.title, subtopic: st.title,
+        explain: kp + ' (' + t.title + ' → ' + st.title + ')',
+        aliases: [], outcomeKind: 'keypoint', outcomeText: kp
+      });
+    });
+    (st.misconceptions || []).forEach(mc => {
+      if (!mc || mc.length < 8) return;
+      items.push({
+        id: 'mc:' + itemId(t.title + st.title + mc), kind: 'misconception',
+        term: '', definition: mc, prompt: mc, answer: mc,
+        topic: t.title, subtopic: st.title,
+        explain: 'Watch out: ' + mc + ' (' + t.title + ' → ' + st.title + ')',
+        aliases: [], outcomeKind: 'misconception', outcomeText: mc
+      });
+    });
+  }));
+  (core.flashcards || []).forEach(c => {
+    if (!c.front || !c.back) return;
+    const where = c.topic ? { topic: c.topic, subtopic: '' } : seFindTopic(core, '');
+    items.push({
+      id: 'fc:' + itemId(c.front), kind: 'flashcard',
+      term: c.front, definition: c.back,
+      prompt: c.front, answer: c.back,
+      topic: c.topic || where.topic, subtopic: where.subtopic,
+      explain: c.front + ' ' + c.back,
+      aliases: [], outcomeKind: 'flashcard', outcomeText: c.front
+    });
+  });
+  (core.questions || []).forEach(q => {
+    if (!q.stem) return;
+    items.push({
+      id: 'q:' + itemId(q.stem), kind: 'question',
+      term: '', definition: q.modelAnswer || (q.markingPoints || []).join('; '),
+      prompt: q.stem, answer: q.modelAnswer || '',
+      topic: q.topic || '', subtopic: '',
+      explain: (q.markingPoints || []).join('; '),
+      aliases: [], outcomeKind: 'question', outcomeText: q.stem,
+      marks: q.marks || null, markingPoints: q.markingPoints || [],
+      modelAnswer: q.modelAnswer || '', qtype: q.type || ''
+    });
+  });
+  return items;
+}
+function seDeckItems(deck) {
+  return (deck.cards || []).map((c, i) => ({
+    id: 'deck:' + itemId(deck.title + c.q), kind: 'deckcard',
+    term: c.q, definition: c.a, prompt: c.q, answer: c.a,
+    topic: deck.title, subtopic: '', explain: c.q + ' — ' + c.a,
+    aliases: [], outcomeKind: 'deckcard', outcomeText: deck.title + '|' + c.q,
+    cardIndex: i
+  }));
+}
+function seOutcomeKey(course, item) {
+  return (course ? courseKey(course) : 'own-deck') + '|' + item.outcomeKind + '|' + itemId(item.outcomeText);
+}
+function seStageOf(d, course, item) {
+  const o = d.outcomes && d.outcomes[seOutcomeKey(course, item)];
+  return o ? (o.stage || 0) : 0;
+}
+function seIsDue(d, course, item) {
+  const o = d.outcomes && d.outcomes[seOutcomeKey(course, item)];
+  return !!(o && (o.right + o.wrong) > 0 && o.due <= todayStr());
+}
+function seSeen(d, course, item) {
+  const o = d.outcomes && d.outcomes[seOutcomeKey(course, item)];
+  return !!(o && (o.right + o.wrong) > 0);
+}
+/* Cloze: blank a glossary term inside a sentence (Gizmo highlight model). */
+function seCloze(text, glossTerms) {
+  const s = String(text || '');
+  const terms = (glossTerms || []).filter(t => t && t.length >= 4)
+    .sort((a, b) => b.length - a.length);
+  for (const term of terms) {
+    const idx = s.toLowerCase().indexOf(term.toLowerCase());
+    if (idx >= 0 && s.length > term.length + 12) {
+      return { text: s.slice(0, idx) + '_____' + s.slice(idx + term.length),
+               answer: s.slice(idx, idx + term.length) };
+    }
+  }
+  return null;
+}
+function seDistractors(pool, correct, n, pick) {
+  const seen = new Set([seNorm(correct)]);
+  const out = [];
+  for (const cand of shuffle(pool)) {
+    const v = pick(cand);
+    if (!v || seen.has(seNorm(v))) continue;
+    seen.add(seNorm(v)); out.push(v);
+    if (out.length >= n) break;
+  }
+  return out;
+}
+/* One question from one item. stage drives escalation:
+   0/new = MCQ, 1/familiar = cloze or true/false, 2+ = typed recall.
+   Falls back through enabled formats until one can be built. */
+function seMakeQuestion(item, pool, glossTerms, stage, settings, forceFormat) {
+  const s = Object.assign(seDefaultSettings(), settings || {});
+  const terms = pool.filter(i => i.kind === 'term' || i.kind === 'deckcard');
+  const tryFormats = [];
+  if (forceFormat) tryFormats.push(forceFormat);
+  if (stage >= 2) tryFormats.push('typed', 'cloze', 'mcq', 'truefalse');
+  else if (stage === 1) tryFormats.push('cloze', 'truefalse', 'mcq', 'typed');
+  else tryFormats.push('mcq', 'truefalse', 'cloze', 'typed');
+  for (const fmt of [...new Set(tryFormats)]) {
+    if (!s[fmt] && fmt !== forceFormat) continue;
+    if (fmt === 'exam' && item.kind === 'question') {
+      return { item, format: 'exam', prompt: item.prompt };
+    }
+    if (item.kind === 'question') continue; // exam stems only via exam/test
+    if (fmt === 'mcq') {
+      if (item.kind === 'term') {
+        const reverse = Math.random() < 0.5;
+        if (reverse) {
+          const ds = seDistractors(terms, item.term, 3, i => i.term);
+          if (ds.length >= 2) return { item, format: 'mcq', reverse: true,
+            prompt: 'Which term means: “' + item.definition + '”?',
+            options: shuffle([item.term].concat(ds)), answer: item.term };
+        } else {
+          const sameTopic = terms.filter(i => i.topic && i.topic === item.topic);
+          const ds = seDistractors(sameTopic.length >= 4 ? sameTopic : terms,
+            item.definition, 3, i => i.definition);
+          if (ds.length >= 2) return { item, format: 'mcq',
+            prompt: 'What is ' + item.term + '?',
+            options: shuffle([item.definition].concat(ds)), answer: item.definition };
+        }
+      } else if (item.kind === 'flashcard' || item.kind === 'deckcard') {
+        const others = pool.filter(i => i.kind === item.kind);
+        const ds = seDistractors(others, item.answer, 3, i => i.answer);
+        if (ds.length >= 2) return { item, format: 'mcq',
+          prompt: item.prompt, options: shuffle([item.answer].concat(ds)),
+          answer: item.answer };
+      }
+    }
+    if (fmt === 'cloze') {
+      const source = item.kind === 'term' ? item.definition
+        : item.kind === 'flashcard' || item.kind === 'deckcard' ? item.answer
+        : item.prompt;
+      const cz = seCloze(source, item.kind === 'term' ? [item.term] : glossTerms);
+      if (cz) return { item, format: 'cloze',
+        prompt: 'Fill in the blank: ' + cz.text, answer: cz.answer,
+        aliases: item.kind === 'term' ? item.aliases : seAliasesFor(cz.answer) };
+      if (item.kind === 'term' && item.definition.length > 20) {
+        return { item, format: 'cloze',
+          prompt: 'Fill in the blank: _____ — ' + item.definition,
+          answer: item.term, aliases: item.aliases };
+      }
+    }
+    if (fmt === 'typed') {
+      if (item.kind === 'term') return { item, format: 'typed',
+        prompt: 'Type the term: “' + item.definition + '”',
+        answer: item.term, aliases: item.aliases };
+      if ((item.kind === 'flashcard' || item.kind === 'deckcard') &&
+          item.answer.split(/\s+/).length <= 8) {
+        return { item, format: 'typed', prompt: item.prompt,
+          answer: item.answer, aliases: [] };
+      }
+    }
+    if (fmt === 'truefalse') {
+      if (item.kind === 'misconception') return { item, format: 'truefalse',
+        prompt: item.prompt, answer: 'False' };
+      if (item.kind === 'keypoint') return { item, format: 'truefalse',
+        prompt: item.prompt, answer: 'True' };
+      if (item.kind === 'term') {
+        const other = shuffle(terms.filter(i => i.id !== item.id))[0];
+        if (other && Math.random() < 0.5) return { item, format: 'truefalse',
+          prompt: item.term + ' means: ' + other.definition, answer: 'False' };
+        return { item, format: 'truefalse',
+          prompt: item.term + ' means: ' + item.definition, answer: 'True' };
+      }
+    }
+  }
+  return null;
+}
+function seMatchingQuestion(pool, n) {
+  const terms = shuffle(pool.filter(i => i.kind === 'term' || i.kind === 'deckcard'))
+    .slice(0, n || 5);
+  if (terms.length < 4) return null;
+  return { format: 'matching', item: terms[0], pairs: terms.map(i => ({
+    id: i.id, left: i.kind === 'term' ? i.term : i.prompt,
+    right: i.definition, item: i })) };
+}
+/* Build a round queue: due first, then weak, then new; distinct items;
+   one matching question slotted in when enabled. */
+function seBuildRound(d, course, pool, opts) {
+  opts = opts || {};
+  const count = opts.count || 10;
+  const settings = Object.assign(seDefaultSettings(), opts.settings || {});
+  const glossTerms = pool.filter(i => i.kind === 'term').map(i => i.term);
+  let items = pool.filter(i => opts.includeExam || i.kind !== 'question');
+  if (opts.topic) {
+    const t = opts.topic.toLowerCase();
+    const filtered = items.filter(i => (i.topic || '').toLowerCase() === t ||
+      (i.topic || '').toLowerCase().includes(t) || t.includes((i.topic || '').toLowerCase()) && i.topic);
+    if (filtered.length >= 4) items = filtered;
+  }
+  if (opts.subtopic) {
+    const filtered = items.filter(i => i.subtopic === opts.subtopic);
+    if (filtered.length >= 3) items = filtered;
+  }
+  if (opts.onlyIds) items = items.filter(i => opts.onlyIds.includes(i.id));
+  const rank = i => {
+    const o = d.outcomes && d.outcomes[seOutcomeKey(course, i)];
+    if (o && (o.right + o.wrong) > 0 && o.due <= todayStr()) return 0; // due
+    if (o && o.wrong > o.right) return 1;                               // weak
+    if (!o || !(o.right + o.wrong)) return 2;                           // new
+    return 3;                                                           // known, not due
+  };
+  const ordered = shuffle(items).sort((a, b) => rank(a) - rank(b));
+  const queue = [];
+  const used = new Set();
+  for (const item of ordered) {
+    if (queue.length >= count) break;
+    if (used.has(item.id)) continue;
+    const stage = opts.forceStage != null ? opts.forceStage : seStageOf(d, course, item);
+    const q = seMakeQuestion(item, pool, glossTerms, stage, settings,
+      item.kind === 'question' ? 'exam' : null);
+    if (!q) continue;
+    q.tag = seIsDue(d, course, item) ? 'Due'
+      : !seSeen(d, course, item) ? 'New'
+      : stage >= 2 ? 'Mastered?' : 'Familiar';
+    q.stage = stage;
+    queue.push(q); used.add(item.id);
+  }
+  if (settings.matching && !opts.noMatching && queue.length >= 6) {
+    const mq = seMatchingQuestion(items, 5);
+    if (mq) { mq.tag = 'Match'; queue.splice(Math.min(3, queue.length), 0, mq); }
+  }
+  return queue;
+}
+/* Mastery % for a set of items: stage-weighted, coverage-aware.
+   Unseen items count 0, so % only climbs by answering. */
+function seMastery(d, course, items) {
+  const usable = items.filter(i => i.kind !== 'question');
+  if (!usable.length) return 0;
+  const denom = Math.min(usable.length, 40);
+  const sorted = usable.slice().sort((a, b) =>
+    seStageOf(d, course, b) - seStageOf(d, course, a));
+  const sum = sorted.slice(0, denom)
+    .reduce((n, i) => n + seStageOf(d, course, i) / 4, 0);
+  return Math.round(sum / denom * 100);
+}
+function seDailyTarget(d) {
+  const mins = (d.onboarding && d.onboarding.dailyGoalMins) || 20;
+  return mins >= 60 ? 50 : mins >= 30 ? 30 : mins >= 20 ? 20 : 10;
+}
+function seDailyCount(d) {
+  ensureData(d);
+  return d.dailyQuest && d.dailyQuest.date === todayStr() ? d.dailyQuest.count : 0;
+}
+function seBumpDaily(d, n) {
+  ensureData(d);
+  if (!d.dailyQuest || d.dailyQuest.date !== todayStr()) {
+    d.dailyQuest = { date: todayStr(), count: 0 };
+  }
+  d.dailyQuest.count += (n || 1);
+}
+const StudyEngine = { seNorm, seGradeTyped, seBuildItems, seDeckItems,
+  seMakeQuestion, seBuildRound, seMastery, seCloze, seMatchingQuestion,
+  seStageOf, seIsDue, seDailyTarget, seDefaultSettings };
+if (typeof globalThis !== 'undefined') globalThis.StudyEngine = StudyEngine;
+
+
+/* ---------------- Study round UI ----------------
+   opts: {course, core, pool, topic, subtopic, title, count, settings,
+          includeExam, onlyIds, deck, onDone(result), onExit}
+   result: {answered, correct, xp, misses:[item], forgottenCleared} */
+function seSettings(d) {
+  ensureData(d);
+  d.studySettings = Object.assign(seDefaultSettings(), d.studySettings || {});
+  return d.studySettings;
+}
+function seStarKey(course, item) {
+  return (course ? courseKey(course) : 'own-deck') + '|' + item.id;
+}
+function seIsStarred(d, course, item) {
+  ensureData(d);
+  return !!(d.starred && d.starred[seStarKey(course, item)]);
+}
+function seToggleStar(d, course, item) {
+  ensureData(d);
+  const k = seStarKey(course, item);
+  if (d.starred[k]) delete d.starred[k]; else d.starred[k] = true;
+  saveData(d);
+  return !!d.starred[k];
+}
+function mountStudyRound(zone, d, opts) {
+  ensureData(d);
+  const course = opts.course || null;
+  const pool = opts.pool;
+  const settings = Object.assign(seSettings(d), opts.settings || {});
+  const glossTerms = pool.filter(i => i.kind === 'term').map(i => i.term);
+  const topicItems = opts.topic
+    ? pool.filter(i => (i.topic || '').toLowerCase() === opts.topic.toLowerCase())
+    : pool;
+  const masteryBefore = seMastery(d, course, topicItems.length ? topicItems : pool);
+  let queue = seBuildRound(d, course, pool, {
+    count: opts.count || 10, topic: opts.topic, subtopic: opts.subtopic,
+    settings, includeExam: opts.includeExam, onlyIds: opts.onlyIds,
+    noMatching: opts.noMatching
+  });
+  const total0 = queue.length;
+  const result = { answered: 0, correct: 0, xp: 0, misses: [], forgottenCleared: 0 };
+  const missedIds = new Set();
+  let idx = 0, settingsOpen = false;
+  if (!queue.length) {
+    zone.innerHTML = `<div class="card empty"><h2>Nothing to study here yet</h2>
+      <p>Try another topic or subject — everything is free.</p></div>`;
+    if (opts.onDone) opts.onDone(result);
+    return;
+  }
+  trackActivity(d, 'study', 'Study — ' + (opts.title || (course ? courseLabel(course) : 'deck')),
+    opts.path || '/app/flashcards',
+    { course: course ? courseKey(course) : null, topic: opts.topic || '', mode: opts.mode || 'round' });
+  function xpFor(q, how) {
+    const base = { typed: 12, cloze: 10, mcq: 8, truefalse: 6, exam: 10, matching: 10 }[q.format] || 8;
+    if (how === 'first') return q.hintUsed ? Math.ceil(base / 2) : base;
+    if (how === 'retry') return Math.max(1, Math.ceil(base / 4));
+    if (how === 'override') return Math.ceil(base / 2);
+    return 0;
+  }
+  function award(q, how) {
+    const xp = xpFor(q, how);
+    if (xp) { addXP(d, xp); result.xp += xp; }
+    return xp;
+  }
+  function record(q, correct, typed) {
+    recordOutcome(d, course, q.item.outcomeKind, q.item.outcomeText,
+      q.item.topic, correct, { typed: !!typed });
+    seBumpDaily(d, 1);
+    touchStreak(d);
+    saveData(d);
+  }
+  function requeue(q) {
+    if (q.requeued) return;
+    q.requeued = true;
+    missedIds.add(q.item.id);
+    if (!result.misses.some(m => m.id === q.item.id)) result.misses.push(q.item);
+    const stage = Math.max(0, seStageOf(d, course, q.item));
+    const easier = seMakeQuestion(q.item, pool, glossTerms,
+      Math.min(stage, 1), settings, q.item.kind === 'question' ? 'exam' : null);
+    if (easier) {
+      easier.tag = 'Forgotten'; easier.isRequeue = true;
+      const at = Math.min(queue.length, idx + 3);
+      queue.splice(at, 0, easier);
+    }
+  }
+  function finish() {
+    document.removeEventListener('keydown', onKey);
+    const masteryAfter = seMastery(d, course, topicItems.length ? topicItems : pool);
+    const pct = result.answered ? Math.round(result.correct / result.answered * 100) : 0;
+    zone.innerHTML = `<div class="card center se-complete">
+      <h2>Round complete 🎉</h2>
+      <div class="rb-demo-score" style="justify-content:center">${rbRingHTML(pct, 'Accuracy')}</div>
+      <p style="font-size:19px"><strong style="color:var(--heading)">${result.correct}/${result.answered} correct</strong>
+        · +${result.xp} XP${result.forgottenCleared ? ' · ' + result.forgottenCleared + ' forgotten cleared' : ''}</p>
+      <p class="small">${opts.topic ? esc(opts.topic) + ' mastery' : 'Mastery'}:
+        ${masteryBefore}% → <strong style="color:var(--heading)">${masteryAfter}%</strong>
+        · Daily quest ${Math.min(seDailyCount(d), seDailyTarget(d))}/${seDailyTarget(d)} questions</p>
+      ${result.misses.length ? `<p class="small">Still to lock in: ${result.misses.slice(0, 5)
+        .map(m => esc(m.term || m.prompt.slice(0, 60))).join(' · ')}</p>` : '<p class="small">No misses — clean round.</p>'}
+      <p class="btn-row sticky-actions" style="justify-content:center">
+        <button class="btn btn-grad btn-lg" id="se-next-round">Next round</button>
+        ${result.misses.length ? '<button class="btn btn-green" id="se-review-misses">Review misses</button>' : ''}
+        <button class="btn btn-ghost" id="se-done">Done</button></p></div>`;
+    rbEnhance(zone);
+    zone.querySelectorAll('[data-rb-ring]').forEach(r => rbSetRing(r, Number(r.dataset.rbRing) || 0));
+    if (pct >= 70) rbClickSpark(zone.querySelector('.card'));
+    zone.querySelector('#se-next-round').onclick = () =>
+      mountStudyRound(zone, d, opts);
+    const rm = zone.querySelector('#se-review-misses');
+    if (rm) rm.onclick = () => mountStudyRound(zone, d, Object.assign({}, opts, {
+      onlyIds: result.misses.map(m => m.id), count: result.misses.length,
+      title: 'Review misses', noMatching: true }));
+    zone.querySelector('#se-done').onclick = () => {
+      if (opts.onDone) opts.onDone(result);
+      else if (opts.onExit) opts.onExit();
+      else go('/app');
+    };
+    if (opts.onRoundComplete) opts.onRoundComplete(result);
+  }
+  function explainHTML(q) {
+    const cite = [q.item.topic, q.item.subtopic].filter(Boolean).join(' → ');
+    return `<div class="se-explain" id="se-explain" hidden>
+      <p>${esc(q.item.explain || q.answer || '')}</p>
+      ${cite ? `<p class="small"><span class="badge">${esc(cite)}</span></p>` : ''}
+      <p class="btn-row"><button type="button" class="btn btn-ghost btn-sm" id="se-ai-explain">Ask AI to explain</button></p>
+      <div id="se-ai-out"></div></div>`;
+  }
+  function wireExplain(q) {
+    const btn = zone.querySelector('#se-explain-btn');
+    const box = zone.querySelector('#se-explain');
+    if (btn && box) btn.onclick = () => { box.hidden = !box.hidden; };
+    const ai = zone.querySelector('#se-ai-explain');
+    if (ai) ai.onclick = async () => {
+      const out = zone.querySelector('#se-ai-out');
+      ai.disabled = true; ai.textContent = 'Asking AI…';
+      let reply = null;
+      try {
+        const r = await fetch('/api/tutor', { method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ mode: 'ask',
+            message: 'Explain this simply with one example: ' +
+              (q.item.term || q.prompt) + ' — ' + (q.item.explain || ''),
+            context: { course: course ? courseLabel(course) : '',
+              snippets: [q.item.explain || ''] } }) });
+        const j = await r.json().catch(() => null);
+        if (r.ok && j && j.reply) reply = j.reply;
+      } catch (e) {}
+      out.innerHTML = reply
+        ? `<div class="se-ai-reply">${mdHTML(reply)}</div>`
+        : `<p class="small">AI is busy right now — the explanation above is from your subject notes.</p>`;
+      ai.disabled = false; ai.textContent = 'Ask AI to explain';
+    };
+  }
+  function settingsHTML() {
+    if (!settingsOpen) return '';
+    const labels = { mcq: 'Multiple choice', cloze: 'Fill in the blank',
+      typed: 'Type the answer', truefalse: 'True / false',
+      matching: 'Matching', exam: 'Exam questions', hideOptions: 'Hide options first' };
+    return `<div class="card se-settings"><h3>Round settings</h3>
+      ${Object.keys(labels).map(k => `<label class="se-set-row">
+        <input type="checkbox" data-se-set="${k}" ${settings[k] ? 'checked' : ''}> ${labels[k]}</label>`).join('')}
+      <p class="small">Applies from the next round. Everything free, always.</p></div>`;
+  }
+  function wireSettings() {
+    zone.querySelectorAll('[data-se-set]').forEach(cb => cb.onchange = () => {
+      settings[cb.dataset.seSet] = cb.checked;
+      d.studySettings = Object.assign(seDefaultSettings(), settings);
+      saveData(d);
+    });
+  }
+  function headerHTML(q) {
+    const done = Math.min(idx, total0);
+    return `<div class="se-head">
+      <span class="small"><strong style="color:var(--heading)">${esc(opts.title || 'Study round')}</strong>
+        · ${Math.min(idx + 1, queue.length)} of ${queue.length}</span>
+      <span class="badge ${q.tag === 'Forgotten' ? 'red' : q.tag === 'Due' ? 'amber' : ''}">${esc(q.tag || 'New')}</span>
+      <button type="button" class="icon-btn" id="se-cog" aria-label="Round settings" aria-expanded="${settingsOpen}">⚙</button>
+      <button type="button" class="icon-btn" id="se-star" aria-label="Star this item"
+        aria-pressed="${seIsStarred(d, course, q.item)}">${seIsStarred(d, course, q.item) ? '★' : '☆'}</button>
+    </div>
+    <div class="bar" style="margin:10px 0 16px"><i style="width:${total0 ? done / total0 * 100 : 0}%"></i></div>
+    ${settingsHTML()}`;
+  }
+  function wireHeader(q) {
+    const cog = zone.querySelector('#se-cog');
+    if (cog) cog.onclick = () => { settingsOpen = !settingsOpen; draw(); };
+    const star = zone.querySelector('#se-star');
+    if (star) star.onclick = () => {
+      const on = seToggleStar(d, course, q.item);
+      star.textContent = on ? '★' : '☆';
+      star.setAttribute('aria-pressed', on);
+      toast(on ? 'Starred — find it in Starred study.' : 'Star removed.', 'success');
+    };
+    wireSettings();
+  }
+  function pillsHTML(q) {
+    return `<div class="btn-row se-pills">
+      <button type="button" class="btn btn-ghost btn-sm" id="se-hint">Hint</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="se-reveal">Reveal</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="se-explain-btn">Explain</button>
+    </div>${explainHTML(q)}`;
+  }
+  function next() { idx++; draw(); }
+  function verdictHTML(kind, text, xp) {
+    return `<p class="rb-feedback ${kind === 'ok' ? 'rb-feedback-ok' : 'rb-feedback-no'} se-verdict">
+      ${kind === 'ok'
+        ? '<svg class="rb-check-draw" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg>'
+        : ''} ${esc(text)}${xp ? ' +' + xp + ' XP' : ''}</p>`;
+  }
+  function draw() {
+    if (idx >= queue.length) return finish();
+    const q = queue[idx];
+    q.attempts = q.attempts || 0;
+    if (q.format === 'matching') return drawMatching(q);
+    if (q.format === 'exam') return drawExam(q);
+    const isChoice = q.format === 'mcq' || q.format === 'truefalse';
+    const options = q.format === 'truefalse' ? ['True', 'False'] : (q.options || []);
+    zone.innerHTML = `<div class="card se-round">
+      ${headerHTML(q)}
+      <h2 class="se-prompt">${esc(q.prompt)}</h2>
+      ${q.item.topic ? `<p class="small"><span class="badge">${esc(q.item.topic)}</span></p>` : ''}
+      <div id="se-body">
+      ${isChoice ? `
+        ${settings.hideOptions && !q.optionsShown
+          ? `<p class="btn-row"><button type="button" class="btn btn-ghost" id="se-show-options">Think first — then show options</button></p>`
+          : options.map((o, i) => `<button type="button" class="option se-option" data-opt="${i}"
+              ${q.eliminated && q.eliminated.includes(i) ? 'disabled style="opacity:.35"' : ''}>
+              <span class="se-key">${i + 1}</span> ${esc(o)}</button>`).join('')}`
+      : `<form id="se-typed-form">
+          <label for="se-typed">${q.format === 'cloze' ? 'Type the missing word/phrase' : 'Type your answer'}</label>
+          <input id="se-typed" type="text" autocomplete="off" autocapitalize="off"
+            placeholder="Type here…" value="${esc(q.typedValue || '')}">
+          <p class="small" id="se-typed-hint"></p>
+          <p class="btn-row mt sticky-actions"><button class="btn btn-grad btn-lg" type="submit">Check</button></p>
+        </form>`}
+      </div>
+      <div id="se-feedback">${q.feedback || ''}</div>
+      ${pillsHTML(q)}
+    </div>`;
+    wireHeader(q); wireExplain(q);
+    const showOpt = zone.querySelector('#se-show-options');
+    if (showOpt) showOpt.onclick = () => { q.optionsShown = true; draw(); };
+    const input = zone.querySelector('#se-typed');
+    if (input && !q.resolved) setTimeout(() => { try { input.focus(); } catch (e) {} }, 60);
+    zone.querySelectorAll('.se-option').forEach(btn => btn.onclick = () =>
+      answerChoice(q, options[Number(btn.dataset.opt)], btn));
+    const form = zone.querySelector('#se-typed-form');
+    if (form) form.onsubmit = e => {
+      e.preventDefault();
+      answerTyped(q, zone.querySelector('#se-typed').value);
+    };
+    wirePills(q);
+    if (q.resolved) showResolved(q);
+  }
+  function resolveCorrect(q, how) {
+    q.resolved = true;
+    result.answered++; result.correct++;
+    if (q.isRequeue && missedIds.has(q.item.id)) result.forgottenCleared++;
+    record(q, true, q.format === 'typed' || q.format === 'cloze');
+    const xp = award(q, how);
+    q.feedback = verdictHTML('ok',
+      how === 'override' ? 'Marked correct — you knew it.' : 'Correct — nice work.', xp);
+    saveData(d);
+  }
+  function resolveWrong(q, text) {
+    q.resolved = true;
+    result.answered++;
+    record(q, false, false);
+    q.feedback = verdictHTML('no', text || ('Not quite — the answer is: ' + q.answer), 0);
+    requeue(q);
+    saveData(d);
+  }
+  function showResolved(q) {
+    const fb = zone.querySelector('#se-feedback');
+    if (fb) fb.innerHTML = q.feedback || '';
+    zone.querySelectorAll('.se-option').forEach(btn => {
+      btn.disabled = true;
+      const label = btn.textContent.replace(/^\s*\d\s*/, '').trim();
+      if (seNorm(label) === seNorm(q.answer)) btn.classList.add('right');
+    });
+    const input = zone.querySelector('#se-typed');
+    if (input) input.disabled = true;
+    const body = zone.querySelector('#se-body');
+    if (body && !zone.querySelector('#se-continue')) {
+      const p = document.createElement('p');
+      p.className = 'btn-row mt sticky-actions';
+      p.innerHTML = `<button type="button" class="btn btn-grad btn-lg" id="se-continue">
+        ${idx === queue.length - 1 ? 'See result' : 'Continue'}</button>
+        ${q.offerOverride ? '<button type="button" class="btn btn-ghost" id="se-override">I was correct</button>' : ''}`;
+      body.after(p);
+      p.querySelector('#se-continue').onclick = next;
+      const ov = p.querySelector('#se-override');
+      if (ov) ov.onclick = () => {
+        /* undo the wrong record: re-record as correct override */
+        result.correct++;
+        if (q.isRequeue && missedIds.has(q.item.id)) result.forgottenCleared++;
+        recordOutcome(d, course, q.item.outcomeKind, q.item.outcomeText,
+          q.item.topic, true, { typed: true });
+        const xp = award(q, 'override');
+        q.feedback = verdictHTML('ok', 'Marked correct — you knew it.', xp);
+        q.offerOverride = false;
+        saveData(d); draw();
+      };
+      setTimeout(() => { const c = zone.querySelector('#se-continue'); if (c) c.focus(); }, 60);
+    }
+    const ex = zone.querySelector('#se-explain');
+    if (ex && !q.correctFirst) ex.hidden = false;
+  }
+  function answerChoice(q, chosen, btn) {
+    if (q.resolved) return;
+    q.attempts++;
+    if (seNorm(chosen) === seNorm(q.answer)) {
+      q.correctFirst = q.attempts === 1;
+      resolveCorrect(q, q.attempts === 1 ? 'first' : 'retry');
+      draw();
+    } else if (q.attempts === 1) {
+      btn.disabled = true; btn.style.opacity = '.35';
+      btn.classList.add('se-shake');
+      const fb = zone.querySelector('#se-feedback');
+      if (fb) fb.innerHTML = verdictHTML('no', 'Not that one — try again.', 0);
+    } else {
+      resolveWrong(q);
+      draw();
+    }
+  }
+  function answerTyped(q, value) {
+    if (q.resolved) return;
+    q.typedValue = value;
+    q.attempts++;
+    if (seGradeTyped(value, q.answer, q.aliases || q.item.aliases)) {
+      q.correctFirst = q.attempts === 1;
+      resolveCorrect(q, q.attempts === 1 ? 'first' : 'retry');
+      draw();
+    } else if (q.attempts === 1) {
+      const fb = zone.querySelector('#se-feedback');
+      if (fb) fb.innerHTML = verdictHTML('no',
+        'Not quite — one more try. Hint: starts with “' +
+        String(q.answer).trim().charAt(0).toUpperCase() + '”.', 0);
+      const input = zone.querySelector('#se-typed');
+      if (input) { input.select(); input.focus(); }
+    } else {
+      q.offerOverride = true;
+      resolveWrong(q);
+      draw();
+    }
+  }
+  function wirePills(q) {
+    const hint = zone.querySelector('#se-hint');
+    if (hint) hint.onclick = () => {
+      if (q.resolved) return;
+      q.hintUsed = true;
+      if (q.format === 'mcq') {
+        const wrongIdx = q.options.map((o, i) => i)
+          .filter(i => seNorm(q.options[i]) !== seNorm(q.answer) &&
+            !(q.eliminated || []).includes(i));
+        if (wrongIdx.length) {
+          q.eliminated = (q.eliminated || []).concat(shuffle(wrongIdx)[0]);
+          draw();
+          const fb = zone.querySelector('#se-feedback');
+          if (fb) fb.innerHTML = verdictHTML('no', 'Hint used — one wrong option removed. XP halved.', 0);
+        }
+      } else {
+        const el = zone.querySelector('#se-typed-hint');
+        if (el) el.textContent = 'Hint: starts with “' +
+          String(q.answer).trim().charAt(0).toUpperCase() + '”, ' +
+          String(q.answer).trim().split(/\s+/).length + ' word(s). XP halved.';
+      }
+    };
+    const reveal = zone.querySelector('#se-reveal');
+    if (reveal) reveal.onclick = () => {
+      if (q.resolved) return;
+      q.offerOverride = q.format === 'typed' || q.format === 'cloze';
+      resolveWrong(q, 'The answer is: ' + q.answer);
+      draw();
+    };
+  }
+  function drawMatching(q) {
+    q.matched = q.matched || new Set();
+    q.selected = q.selected || null;
+    q.wrongPairs = q.wrongPairs || 0;
+    const rights = q.rights || (q.rights = shuffle(q.pairs));
+    zone.innerHTML = `<div class="card se-round">
+      ${headerHTML(q)}
+      <h2 class="se-prompt">Match the pairs</h2>
+      <p class="small">Tap a term, then its meaning. ${q.matched.size}/${q.pairs.length} matched
+        ${q.wrongPairs ? '· ' + q.wrongPairs + ' wrong tries' : ''}</p>
+      <div class="se-match-grid">
+        <div>${q.pairs.map(p => `<button type="button" class="option se-match-left"
+          data-id="${esc(p.id)}" ${q.matched.has(p.id) ? 'disabled' : ''}
+          style="${q.selected === p.id ? 'border-color:var(--primary)' : ''}${q.matched.has(p.id) ? ';opacity:.4' : ''}">
+          ${esc(p.left)}</button>`).join('')}</div>
+        <div>${rights.map(p => `<button type="button" class="option se-match-right"
+          data-id="${esc(p.id)}" ${q.matched.has(p.id) ? 'disabled' : ''}
+          style="${q.matched.has(p.id) ? 'opacity:.4' : ''}">${esc(p.right)}</button>`).join('')}</div>
+      </div>
+      <div id="se-feedback">${q.feedback || ''}</div>
+      ${pillsHTML(q)}
+    </div>`;
+    wireHeader(q); wireExplain(q);
+    zone.querySelectorAll('.se-match-left').forEach(b => b.onclick = () => {
+      q.selected = b.dataset.id; drawMatching(q);
+    });
+    zone.querySelectorAll('.se-match-right').forEach(b => b.onclick = () => {
+      if (!q.selected) return;
+      if (b.dataset.id === q.selected) {
+        q.matched.add(q.selected); q.selected = null;
+        if (q.matched.size === q.pairs.length) {
+          q.resolved = true;
+          result.answered++;
+          const clean = q.wrongPairs === 0;
+          if (clean) result.correct++;
+          q.pairs.forEach(p => recordOutcome(d, course, p.item.outcomeKind,
+            p.item.outcomeText, p.item.topic, clean, {}));
+          seBumpDaily(d, q.pairs.length); touchStreak(d);
+          const xp = award(q, clean ? 'first' : 'retry');
+          q.feedback = verdictHTML(clean ? 'ok' : 'no',
+            clean ? 'All matched — clean sweep.' : 'All matched.', xp);
+          saveData(d);
+        }
+      } else {
+        q.wrongPairs++;
+        b.classList.add('se-shake');
+        const fb = zone.querySelector('#se-feedback');
+        if (fb) fb.innerHTML = verdictHTML('no', 'Not a pair — try another meaning.', 0);
+        return;
+      }
+      drawMatching(q);
+      if (q.resolved) {
+        const body = zone.querySelector('.se-match-grid');
+        const p = document.createElement('p');
+        p.className = 'btn-row mt sticky-actions';
+        p.innerHTML = `<button type="button" class="btn btn-grad btn-lg" id="se-continue">
+          ${idx === queue.length - 1 ? 'See result' : 'Continue'}</button>`;
+        body.after(p);
+        p.querySelector('#se-continue').onclick = next;
+      }
+    });
+    const reveal = zone.querySelector('#se-reveal');
+    if (reveal) reveal.onclick = () => {
+      if (q.resolved) return;
+      q.pairs.forEach(p => q.matched.add(p.id));
+      q.resolved = true; result.answered++;
+      q.pairs.forEach(p => recordOutcome(d, course, p.item.outcomeKind,
+        p.item.outcomeText, p.item.topic, false, {}));
+      seBumpDaily(d, q.pairs.length); touchStreak(d); saveData(d);
+      q.feedback = verdictHTML('no', 'Pairs revealed — they will come back for review.', 0);
+      drawMatching(q);
+      const body = zone.querySelector('.se-match-grid');
+      const p = document.createElement('p');
+      p.className = 'btn-row mt sticky-actions';
+      p.innerHTML = `<button type="button" class="btn btn-grad btn-lg" id="se-continue">Continue</button>`;
+      body.after(p);
+      p.querySelector('#se-continue').onclick = next;
+    };
+    const hint = zone.querySelector('#se-hint');
+    if (hint) hint.onclick = () => toast('Hint: match the one you are surest about first.', null);
+  }
+  function drawExam(q) {
+    zone.innerHTML = `<div class="card se-round">
+      ${headerHTML(q)}
+      <p class="small"><span class="badge">Exam question</span>
+        ${q.item.marks ? ' · ' + q.item.marks + ' marks' : ''}
+        ${q.item.topic ? ' · ' + esc(q.item.topic) : ''}</p>
+      <h2 class="se-prompt">${esc(q.prompt)}</h2>
+      <label for="se-exam-answer">Write your answer</label>
+      <textarea id="se-exam-answer" placeholder="Write it like you would in the exam…">${esc(q.typedValue || '')}</textarea>
+      <div id="se-feedback">${q.feedback || ''}</div>
+      ${q.revealed ? `<div class="rb-reveal">
+        ${q.item.markingPoints.length ? `<h3 class="mt">Marking points</h3>
+          <ul>${q.item.markingPoints.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
+        ${q.item.modelAnswer ? `<h3 class="mt">Model answer</h3><p>${esc(q.item.modelAnswer)}</p>` : ''}
+        </div>` : ''}
+      ${pillsHTML(q)}
+    </div>`;
+    wireHeader(q); wireExplain(q);
+    const ta = zone.querySelector('#se-exam-answer');
+    if (ta) ta.oninput = () => { q.typedValue = ta.value; };
+    const reveal = zone.querySelector('#se-reveal');
+    if (reveal) {
+      reveal.textContent = q.revealed ? 'Marking points shown' : 'Reveal marking points';
+      reveal.onclick = () => { q.revealed = true; drawExam(q); };
+    }
+    const hint = zone.querySelector('#se-hint');
+    if (hint) hint.onclick = () => toast('Hint: one marking point per developed idea — link back to the question.', null);
+    if (q.revealed && !q.resolved) {
+      const p = document.createElement('p');
+      p.className = 'btn-row mt sticky-actions';
+      p.innerHTML = `<button type="button" class="btn btn-ghost rb-grade" id="se-exam-missed">Missed it</button>
+        <button type="button" class="btn btn-green rb-grade" id="se-exam-got">Got it</button>`;
+      zone.querySelector('.se-round').appendChild(p);
+      p.querySelector('#se-exam-got').onclick = () => {
+        q.correctFirst = true; resolveCorrect(q, 'first'); drawExam(q); showExamContinue(q);
+      };
+      p.querySelector('#se-exam-missed').onclick = () => {
+        resolveWrong(q, 'Not yet — those marking points will come back.'); drawExam(q); showExamContinue(q);
+      };
+    } else if (q.resolved) showExamContinue(q);
+  }
+  function showExamContinue(q) {
+    const card = zone.querySelector('.se-round');
+    if (!card || zone.querySelector('#se-continue')) return;
+    const p = document.createElement('p');
+    p.className = 'btn-row mt sticky-actions';
+    p.innerHTML = `<button type="button" class="btn btn-grad btn-lg" id="se-continue">
+      ${idx === queue.length - 1 ? 'See result' : 'Continue'}</button>`;
+    card.appendChild(p);
+    p.querySelector('#se-continue').onclick = next;
+  }
+  function onKey(e) {
+    if (!zone.isConnected) { document.removeEventListener('keydown', onKey); return; }
+    const q = queue[idx];
+    if (!q) return;
+    const tag = (e.target && e.target.tagName) || '';
+    if (q.resolved && (e.key === 'Enter' || e.key === ' ')) {
+      if (tag !== 'TEXTAREA') { e.preventDefault(); next(); }
+      return;
+    }
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (/^[1-4]$/.test(e.key) && (q.format === 'mcq' || q.format === 'truefalse')) {
+      const opts = q.format === 'truefalse' ? ['True', 'False'] : q.options;
+      const chosen = opts[Number(e.key) - 1];
+      if (chosen != null) {
+        const btn = zone.querySelectorAll('.se-option')[Number(e.key) - 1];
+        if (btn && !btn.disabled) answerChoice(q, chosen, btn);
+      }
+    }
+  }
+  document.addEventListener('keydown', onKey);
+  draw();
+}
+
+/* ---------------- Flashcards flip style (inside Study) ----------------
+   cards: [{front, back, item}] — still-learning re-queued until known
+   (max 3 passes), star, shuffle, keyboard, swipe. */
+function mountFlipCards(zone, d, opts) {
+  ensureData(d);
+  const course = opts.course || null;
+  let cards = shuffle(opts.cards.slice());
+  let idx = 0, flipped = false, pass = 1;
+  const still = [];
+  let knownCount = 0, xpEarned = 0;
+  const total = cards.length;
+  if (!total) {
+    zone.innerHTML = '<div class="card empty"><p>No cards here yet.</p></div>';
+    return;
+  }
+  trackActivity(d, 'deck', 'Flashcards — ' + (opts.title || ''),
+    '/app/flashcards', { course: course ? courseKey(course) : null,
+      topic: opts.topic || '', mode: 'flip' });
+  function finish() {
+    document.removeEventListener('keydown', onKey);
+    zone.innerHTML = `<div class="card center se-complete">
+      <h2>Deck finished 🎉</h2>
+      <p style="font-size:19px">You know <strong style="color:var(--heading)">${knownCount} of ${total}</strong>
+        · +${xpEarned} XP${still.length ? ' · ' + still.length + ' still learning (they will resurface)' : ''}</p>
+      <p class="btn-row sticky-actions" style="justify-content:center">
+        <button class="btn btn-grad btn-lg" id="flip-again">Study again</button>
+        ${still.length ? '<button class="btn btn-green" id="flip-still">Drill still-learning</button>' : ''}
+        <button class="btn btn-ghost" id="flip-done">Done</button></p></div>`;
+    rbClickSpark(zone.querySelector('.card'));
+    zone.querySelector('#flip-again').onclick = () => mountFlipCards(zone, d, opts);
+    const st = zone.querySelector('#flip-still');
+    if (st) st.onclick = () => mountStudyRound(zone, d, {
+      course, pool: opts.pool, onlyIds: still.map(c => c.item.id),
+      count: still.length, title: 'Still learning', noMatching: true,
+      onDone: opts.onDone, onExit: opts.onExit });
+    zone.querySelector('#flip-done').onclick = () => {
+      if (opts.onDone) opts.onDone({ known: knownCount, total });
+      else if (opts.onExit) opts.onExit();
+      else zone.innerHTML = '';
+    };
+  }
+  function draw() {
+    if (idx >= cards.length) {
+      if (still.length && pass < 3) {
+        pass++; cards = shuffle(still.splice(0)); idx = 0; flipped = false;
+        toast('Pass ' + pass + ' — ' + cards.length + ' still-learning cards again.', null);
+        return draw();
+      }
+      return finish();
+    }
+    const c = cards[idx];
+    const starred = c.item ? seIsStarred(d, course, c.item) : !!c.starred;
+    zone.innerHTML = `
+      <p class="small"><strong style="color:var(--heading)">${esc(opts.title || 'Flashcards')}</strong>
+        · card ${idx + 1} of ${cards.length}${pass > 1 ? ' · pass ' + pass : ''}
+        · Know pile ${knownCount} · Still learning ${still.length}
+        <button type="button" class="btn btn-ghost btn-sm" id="flip-shuffle">Shuffle</button>
+        <button type="button" class="icon-btn" id="flip-star" aria-label="Star card"
+          aria-pressed="${starred}">${starred ? '★' : '☆'}</button></p>
+      <div class="bar" style="margin-bottom:14px"><i style="width:${idx / cards.length * 100}%"></i></div>
+      <div class="rb-flip ${flipped ? 'rb-flipped' : ''}" id="flip-card" role="button" tabindex="0"
+           aria-label="Flashcard, tap or space to flip, swipe right know, left still learning">
+        <div class="rb-flip-inner">
+          <div class="card flash rb-face rb-face-front"><div class="q">${esc(c.front)}</div>
+            <div class="hint">Tap to flip · swipe or ←/→ to grade</div></div>
+          <div class="card flash rb-face rb-face-back"><div class="q">${esc(c.back)}</div>
+            <div class="hint">Answer</div></div>
+        </div>
+      </div>
+      <div class="btn-row sticky-actions" style="justify-content:center">
+        <button class="btn btn-ghost rb-grade" id="flip-dont">Still learning</button>
+        <button class="btn btn-green rb-grade" id="flip-know">Know it</button>
+      </div>`;
+    const cardEl = zone.querySelector('#flip-card');
+    let graded = false;
+    const grade = known => {
+      if (graded) return; graded = true;
+      cardEl.classList.add(known ? 'rb-throw-r' : 'rb-throw-l');
+      const advance = () => {
+        if (c.item) {
+          recordOutcome(d, course, c.item.outcomeKind, c.item.outcomeText,
+            c.item.topic, known, {});
+          seBumpDaily(d, 1);
+        }
+        if (opts.deck && c.cardIndex != null && opts.deck.cards[c.cardIndex]) {
+          opts.deck.cards[c.cardIndex].known = known;
+        }
+        if (known) {
+          if (!c.countedKnown) { knownCount++; c.countedKnown = true; }
+          if (pass === 1 && !c.xpPaid) { addXP(d, 5); xpEarned += 5; c.xpPaid = true; }
+          const at = still.indexOf(c); if (at >= 0) still.splice(at, 1);
+        } else {
+          touchStreak(d);
+          if (!still.includes(c)) still.push(c);
+        }
+        saveData(d);
+        idx++; flipped = false; draw();
+      };
+      if (reducedMotion()) advance(); else setTimeout(advance, 230);
+    };
+    const flip = () => {
+      flipped = !flipped;
+      cardEl.classList.toggle('rb-flipped', flipped);
+    };
+    cardEl.onkeydown = e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); }
+    };
+    let sx = 0, sy = 0, dx = 0, dragging = false;
+    cardEl.addEventListener('pointerdown', e => {
+      sx = e.clientX; sy = e.clientY; dx = 0; dragging = false;
+      try { cardEl.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    cardEl.addEventListener('pointermove', e => {
+      const mx = e.clientX - sx, my = e.clientY - sy;
+      if (!dragging && Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my)) {
+        dragging = true; cardEl.classList.add('rb-dragging');
+      }
+      if (!dragging) return;
+      dx = mx;
+      cardEl.style.transform = 'translateX(' + dx + 'px) rotate(' +
+        Math.max(-8, Math.min(8, dx / 18)) + 'deg)';
+      cardEl.classList.toggle('rb-swipe-know', dx > 40);
+      cardEl.classList.toggle('rb-swipe-learn', dx < -40);
+    });
+    cardEl.addEventListener('pointerup', () => {
+      cardEl.classList.remove('rb-dragging', 'rb-swipe-know', 'rb-swipe-learn');
+      if (!dragging) { flip(); return; }
+      dragging = false;
+      if (dx > 90) { cardEl.style.transform = ''; grade(true); }
+      else if (dx < -90) { cardEl.style.transform = ''; grade(false); }
+      else cardEl.style.transform = '';
+    });
+    zone.querySelector('#flip-know').onclick = () => grade(true);
+    zone.querySelector('#flip-dont').onclick = () => grade(false);
+    zone.querySelector('#flip-shuffle').onclick = () => {
+      cards = shuffle(cards.slice(idx)).concat(cards.slice(0, idx));
+      idx = 0; flipped = false; draw();
+      toast('Shuffled.', null);
+    };
+    zone.querySelector('#flip-star').onclick = e => {
+      let on;
+      if (c.item) on = seToggleStar(d, course, c.item);
+      else { c.starred = !c.starred; on = c.starred; saveData(d); }
+      if (opts.deck && c.cardIndex != null && opts.deck.cards[c.cardIndex]) {
+        opts.deck.cards[c.cardIndex].starred = on; saveData(d);
+      }
+      e.target.textContent = on ? '★' : '☆';
+      e.target.setAttribute('aria-pressed', on);
+    };
+    zone._flipGrade = grade;
+    zone._flipFlip = flip;
+  }
+  function onKey(e) {
+    if (!zone.isConnected) { document.removeEventListener('keydown', onKey); return; }
+    const tag = (e.target && e.target.tagName) || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === 'ArrowRight' || e.key === '2') zone._flipGrade && zone._flipGrade(true);
+    else if (e.key === 'ArrowLeft' || e.key === '1') zone._flipGrade && zone._flipGrade(false);
+    else if (e.key === ' ') { e.preventDefault(); zone._flipFlip && zone._flipFlip(); }
+  }
+  document.addEventListener('keydown', onKey);
+  draw();
+}
+
+/* ---------------- Match game (6 pairs, timer, +1s wrong) ---------------- */
+function mountMatchGame(zone, d, opts) {
+  ensureData(d);
+  const course = opts.course || null;
+  const mq = seMatchingQuestion(
+    opts.topic ? opts.pool.filter(i => i.topic === opts.topic) : opts.pool, 6);
+  if (!mq || mq.pairs.length < 4) {
+    zone.innerHTML = '<div class="card empty"><p>Not enough key terms here for Match yet.</p></div>';
+    return;
+  }
+  const bestKey = course ? courseKey(course) : 'deck';
+  let matched = new Set(), selected = null, wrong = 0;
+  let start = Date.now(), timer = null, elapsed = 0;
+  const rights = shuffle(mq.pairs);
+  function fmt(ms) { return (ms / 1000).toFixed(1) + 's'; }
+  function draw() {
+    const best = d.matchBest && d.matchBest[bestKey];
+    zone.innerHTML = `<div class="card se-round">
+      <div class="se-head"><span class="small"><strong style="color:var(--heading)">Match</strong>
+        · ${matched.size}/${mq.pairs.length} pairs · ${wrong} wrong (+1s each)</span>
+        <span class="badge" id="match-clock">${fmt(elapsed + wrong * 1000)}</span>
+        ${best ? `<span class="badge">Best ${fmt(best)}</span>` : ''}</div>
+      <h2 class="se-prompt">Match each term to its meaning — fast.</h2>
+      <div class="se-match-grid">
+        <div>${mq.pairs.map(p => `<button type="button" class="option se-match-left"
+          data-id="${esc(p.id)}" ${matched.has(p.id) ? 'disabled' : ''}
+          style="${selected === p.id ? 'border-color:var(--primary)' : ''}${matched.has(p.id) ? ';opacity:.4' : ''}">
+          ${esc(p.left)}</button>`).join('')}</div>
+        <div>${rights.map(p => `<button type="button" class="option se-match-right"
+          data-id="${esc(p.id)}" ${matched.has(p.id) ? 'disabled' : ''}
+          style="${matched.has(p.id) ? 'opacity:.4' : ''}">${esc(p.right)}</button>`).join('')}</div>
+      </div>
+      <div id="se-feedback"></div>
+      <p class="btn-row"><button type="button" class="btn btn-ghost btn-sm" id="match-restart">Restart</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="match-done">Done</button></p>
+    </div>`;
+    zone.querySelector('#match-restart').onclick = () => {
+      clearInterval(timer); mountMatchGame(zone, d, opts);
+    };
+    zone.querySelector('#match-done').onclick = () => {
+      clearInterval(timer);
+      if (opts.onDone) opts.onDone(); else zone.innerHTML = '';
+    };
+    zone.querySelectorAll('.se-match-left').forEach(b => b.onclick = () => {
+      selected = b.dataset.id; draw();
+    });
+    zone.querySelectorAll('.se-match-right').forEach(b => b.onclick = () => {
+      if (!selected) return;
+      if (b.dataset.id === selected) {
+        matched.add(selected); selected = null;
+        if (matched.size === mq.pairs.length) return finish();
+      } else {
+        wrong++;
+        b.classList.add('se-shake');
+        const fb = zone.querySelector('#se-feedback');
+        if (fb) fb.innerHTML = '<p class="rb-feedback rb-feedback-no">Wrong pair — +1 second.</p>';
+        const clock = zone.querySelector('#match-clock');
+        if (clock) clock.textContent = fmt(elapsed + wrong * 1000);
+        return;
+      }
+      draw();
+    });
+  }
+  function finish() {
+    clearInterval(timer);
+    elapsed = Date.now() - start;
+    const total = elapsed + wrong * 1000;
+    d.matchBest = d.matchBest || {};
+    const isBest = !d.matchBest[bestKey] || total < d.matchBest[bestKey];
+    if (isBest) d.matchBest[bestKey] = total;
+    mq.pairs.forEach(p => recordOutcome(d, course, p.item.outcomeKind,
+      p.item.outcomeText, p.item.topic, wrong === 0, {}));
+    seBumpDaily(d, mq.pairs.length);
+    addXP(d, wrong === 0 ? 15 : 8);
+    saveData(d);
+    zone.innerHTML = `<div class="card center se-complete">
+      <h2>Match complete ⚡</h2>
+      <p style="font-size:22px"><strong style="color:var(--heading)">${fmt(total)}</strong>
+        ${wrong ? '(' + fmt(elapsed) + ' + ' + wrong + 's penalties)' : '— clean sweep!'}
+        ${isBest ? ' · New best time!' : ' · Best ' + fmt(d.matchBest[bestKey])}</p>
+      <p class="btn-row sticky-actions" style="justify-content:center">
+        <button class="btn btn-grad btn-lg" id="match-again">Play again</button>
+        <button class="btn btn-ghost" id="match-done2">Done</button></p></div>`;
+    rbClickSpark(zone.querySelector('.card'));
+    zone.querySelector('#match-again').onclick = () => mountMatchGame(zone, d, opts);
+    zone.querySelector('#match-done2').onclick = () => {
+      if (opts.onDone) opts.onDone(); else zone.innerHTML = '';
+    };
+  }
+  timer = setInterval(() => {
+    if (!zone.isConnected) { clearInterval(timer); return; }
+    elapsed = Date.now() - start;
+    const clock = zone.querySelector('#match-clock');
+    if (clock) clock.textContent = fmt(elapsed + wrong * 1000);
+  }, 100);
+  draw();
+}
+
+/* ---------------- Test mode (timed, marks-weighted) ---------------- */
+function mountTestMode(zone, d, opts) {
+  ensureData(d);
+  const course = opts.course;
+  let pool = opts.pool.filter(i => i.kind === 'question');
+  if (opts.topic) {
+    const f = pool.filter(i => i.topic === opts.topic);
+    if (f.length >= 3) pool = f;
+  }
+  if (opts.onlyIds) pool = pool.filter(i => opts.onlyIds.includes(i.id));
+  const questions = shuffle(pool).slice(0, opts.count || 10);
+  if (!questions.length) {
+    zone.innerHTML = '<div class="card empty"><p>No exam questions here yet.</p></div>';
+    return;
+  }
+  const totalMarks = questions.reduce((n, q) => n + (q.marks || 2), 0);
+  let idx = 0, earned = 0, revealed = false;
+  const answers = [];
+  const deadline = Date.now() + Math.max(5, totalMarks) * 60 * 1000; // ~1 min/mark
+  let timer = null;
+  trackActivity(d, 'test', 'Test — ' + courseLabel(course), '/app/quizzes',
+    { course: courseKey(course), topic: opts.topic || '', mode: 'test' });
+  function clockText() {
+    const left = Math.max(0, deadline - Date.now());
+    const m = Math.floor(left / 60000), s = Math.floor(left % 60000 / 1000);
+    return m + ':' + String(s).padStart(2, '0') + ' left';
+  }
+  function draw() {
+    if (idx >= questions.length) return finish();
+    const q = questions[idx];
+    zone.innerHTML = `<div class="card se-round">
+      <div class="se-head"><span class="small"><strong style="color:var(--heading)">Test mode</strong>
+        · Question ${idx + 1} of ${questions.length} · ${q.marks || 2} marks</span>
+        <span class="badge" id="test-clock">${clockText()}</span></div>
+      <div class="bar" style="margin:10px 0 16px"><i style="width:${idx / questions.length * 100}%"></i></div>
+      <h2 class="se-prompt">${esc(q.prompt)}</h2>
+      <label for="test-answer">Your answer</label>
+      <textarea id="test-answer" placeholder="Write it like you would in the exam…">${esc(q._draft || '')}</textarea>
+      ${revealed ? `<div class="rb-reveal">
+        ${q.markingPoints.length ? `<h3 class="mt">Marking points</h3>
+          <ul>${q.markingPoints.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
+        ${q.modelAnswer ? `<h3 class="mt">Model answer</h3><p>${esc(q.modelAnswer)}</p>` : ''}
+        <p class="small">Mark yourself honestly against the points above.</p></div>
+        <p class="btn-row mt sticky-actions">
+          <button type="button" class="btn btn-ghost rb-grade" data-mark="0">Missed it</button>
+          <button type="button" class="btn btn-ghost rb-grade" data-mark="0.5">Partial</button>
+          <button type="button" class="btn btn-green rb-grade" data-mark="1">Got it</button></p>`
+      : `<p class="btn-row mt sticky-actions">
+          <button type="button" class="btn btn-grad btn-lg" id="test-reveal">Reveal marking points</button></p>`}
+    </div>`;
+    const ta = zone.querySelector('#test-answer');
+    if (ta) ta.oninput = () => { q._draft = ta.value; };
+    const reveal = zone.querySelector('#test-reveal');
+    if (reveal) reveal.onclick = () => { revealed = true; draw(); };
+    zone.querySelectorAll('[data-mark]').forEach(b => b.onclick = () => {
+      const frac = Number(b.dataset.mark);
+      const marks = q.marks || 2;
+      earned += Math.round(marks * frac * 2) / 2;
+      answers.push({ q, frac, draft: q._draft || '' });
+      recordOutcome(d, course, 'question', q.outcomeText, q.topic, frac >= 0.5, {});
+      seBumpDaily(d, 1);
+      if (frac > 0) addXP(d, Math.max(2, Math.round(marks * frac * 2)));
+      touchStreak(d); saveData(d);
+      idx++; revealed = false; draw();
+    });
+  }
+  function finish() {
+    clearInterval(timer);
+    const pct = totalMarks ? Math.round(earned / totalMarks * 100) : 0;
+    d.quizScores.push({ date: todayStr(), score: earned, total: totalMarks,
+      pct, subject: courseLabel(course) + ' (test)' });
+    saveData(d);
+    const misses = answers.filter(a => a.frac < 1);
+    zone.innerHTML = `<div class="card se-complete">
+      <div class="center"><h2>${pct >= 70 ? 'Strong work!' : 'Test complete'}</h2>
+      <div class="rb-demo-score" style="justify-content:center">${rbRingHTML(pct, 'Test score')}</div>
+      <p style="font-size:20px"><strong style="color:var(--heading)">${earned}/${totalMarks} marks (${pct}%)</strong></p></div>
+      <h3 class="mt">Review</h3>
+      ${answers.map((a, i) => `<div class="row"><span><strong style="color:var(--heading)">Q${i + 1}.</strong>
+        ${esc(a.q.prompt.slice(0, 120))}<br><span class="small">${a.frac === 1 ? 'Got it' : a.frac === 0.5 ? 'Partial' : 'Missed'}
+        · ${a.q.marks || 2} marks${a.q.markingPoints.length ? ' · Key points: ' + esc(a.q.markingPoints.slice(0, 3).join('; ')) : ''}</span></span>
+        <span class="badge ${a.frac === 1 ? '' : a.frac === 0.5 ? 'amber' : 'red'}">${a.frac === 1 ? '✓' : a.frac === 0.5 ? '½' : '✗'}</span></div>`).join('')}
+      <p class="btn-row mt sticky-actions" style="justify-content:center">
+        ${misses.length ? '<button class="btn btn-grad btn-lg" id="test-retake">Retake misses</button>' : ''}
+        <button class="btn btn-green" id="test-new">New test</button>
+        <button class="btn btn-ghost" id="test-done">Done</button></p></div>`;
+    rbEnhance(zone);
+    zone.querySelectorAll('[data-rb-ring]').forEach(r => rbSetRing(r, Number(r.dataset.rbRing) || 0));
+    if (pct >= 70) rbClickSpark(zone.querySelector('.card'));
+    const rt = zone.querySelector('#test-retake');
+    if (rt) rt.onclick = () => mountStudyRound(zone, d, {
+      course, pool: opts.pool, onlyIds: misses.map(a => a.q.id),
+      count: misses.length, title: 'Retake misses', includeExam: true,
+      noMatching: true, onDone: opts.onDone, onExit: opts.onExit });
+    zone.querySelector('#test-new').onclick = () => mountTestMode(zone, d, opts);
+    zone.querySelector('#test-done').onclick = () => {
+      if (opts.onDone) opts.onDone(); else go('/app');
+    };
+    if (opts.onRoundComplete) opts.onRoundComplete({ pct, earned, totalMarks });
+  }
+  timer = setInterval(() => {
+    if (!zone.isConnected) { clearInterval(timer); return; }
+    const clock = zone.querySelector('#test-clock');
+    if (clock) clock.textContent = clockText();
+    if (Date.now() > deadline && idx < questions.length) {
+      toast('Time up — finishing your test with what you have.', null);
+      idx = questions.length; draw();
+    }
+  }, 1000);
+  draw();
+}
+
+/* Simple safe markdown: escape first, then bold/italic/code/lists. */
+function mdHTML(text) {
+  const lines = String(text || '').split(/\n/);
+  let html = '', inList = false;
+  const inline = s => esc(s)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+  for (const line of lines) {
+    const li = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if (li) {
+      if (!inList) { html += '<ul>'; inList = true; }
+      html += '<li>' + inline(li[1]) + '</li>';
+    } else {
+      if (inList) { html += '</ul>'; inList = false; }
+      if (line.trim()) html += '<p>' + inline(line.trim()) + '</p>';
+    }
+  }
+  if (inList) html += '</ul>';
+  return html;
+}
+/* Split lesson notes into short teach segments. */
+function seLessonSegments(st) {
+  const sentences = String(st.notes || '')
+    .split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean);
+  const segments = [];
+  let cur = [];
+  let words = 0;
+  for (const s of sentences) {
+    cur.push(s); words += s.split(/\s+/).length;
+    if (words >= 55 && segments.length < 4) {
+      segments.push(cur.join(' ')); cur = []; words = 0;
+    }
+  }
+  if (cur.length) segments.push(cur.join(' '));
+  return segments.slice(0, 5).length ? segments.slice(0, 5) : [st.notes || ''];
+}
+
+
 function cardsFromNotes(notes) {
   const cards = [];
   notes.split(/\n+/).map(s => s.trim()).filter(Boolean).forEach(line => {
@@ -1888,9 +3230,10 @@ function cardsFromNotes(notes) {
   return cards.slice(0, 60);
 }
 function viewFlashcards(main, d) {
-  let study = null; // {deck, idx, flipped}
+  ensureData(d);
+  const params = new URLSearchParams(location.search);
   main.innerHTML = `
-    ${head('Flashcards', 'Study your subject deck, or paste notes and get your own. Flip, mark know / don\'t know, repeat the weak ones.')}
+    ${head('Study', 'One round engine: mixed questions, misses come back, mastery climbs. Flip cards when you want them. Everything free.')}
     <div id="fc-picker"></div>
     <div class="card mt"><h2>Study your subject</h2><div id="fc-subject">${loadingHTML('your subject')}</div></div>
     <div id="fc-zone" class="mt"></div>
@@ -1902,7 +3245,7 @@ function viewFlashcards(main, d) {
           <label for="d-notes">Your notes</label>
           <textarea id="d-notes" required placeholder="One fact per line works best, e.g.&#10;Mitochondria: releases energy in respiration&#10;Chlorophyll: green pigment that absorbs light"></textarea>
           <p class="mt"><button class="btn btn-grad" type="submit">Generate deck</button></p>
-          <p class="small">AI generation when the tutor API key is switched on; otherwise local rules from your notes.</p>
+          <p class="small">AI generation when available; otherwise local rules from your notes. Either way the deck joins the same Study engine.</p>
         </form></div>
       <div class="card"><h2>Import a deck</h2>
         <p>CSV format: one card per line, <strong style="color:var(--heading)">question,answer</strong>.
@@ -1912,10 +3255,13 @@ function viewFlashcards(main, d) {
         <label for="csv-file">CSV file</label>
         <input id="csv-file" type="file" accept=".csv,text/csv,text/plain">
         <p class="mt"><button class="btn btn-green" id="csv-btn" type="button">Import CSV</button></p>
-        <p class="small">YouTube → flashcards and Excel import arrive with the AI backend.</p></div>
+        <p class="small">Imported decks study through the same round engine as your subjects.</p></div>
     </div>
     <div class="card mt"><h2>Your decks</h2><div id="deck-list"></div></div>`;
-
+  const zone = () => $('#fc-zone');
+  function scrollZone() {
+    zone().scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }
   function drawDecks() {
     const listEl = $('#deck-list');
     if (!listEl) return;
@@ -1929,7 +3275,8 @@ function viewFlashcards(main, d) {
         </div>
         <div class="row swipe-front"><span><strong style="color:var(--heading)">${esc(x.title)}</strong><br>
           <span class="small">${x.cards.length} cards · ${known} known</span></span>
-          <span class="row-tools"><button class="btn btn-green btn-sm" data-study="${i}">Study</button>
+          <span class="row-tools"><button class="btn btn-green btn-sm" data-study="${i}">Study round</button>
+          <button class="btn btn-ghost btn-sm" data-flip-deck="${i}">Flip</button>
           <button class="btn btn-ghost btn-sm" data-rename-deck="${i}">Rename</button>
           <button class="btn btn-ghost btn-sm" data-del-deck="${i}">Delete</button>
           <button type="button" class="mini-btn" data-move-deck="${i}:-1" aria-label="Move deck up" ${i === 0 ? 'disabled' : ''}>↑</button>
@@ -1939,11 +3286,26 @@ function viewFlashcards(main, d) {
     }).join('') : '<p>No decks yet — create one from your notes.</p>';
     attachSwipes(listEl);
     main.querySelectorAll('[data-study]').forEach(b => b.onclick = () => {
-      study = { deck: d.decks[Number(b.dataset.study)], idx: 0, flipped: false };
-      if (!study.deck) return;
-      trackActivity(d, 'deck', 'Flashcards — ' + study.deck.title, '/app/flashcards', {});
-      setPref(d, 'lastDeck', study.deck.title);
-      drawStudy(); $('#fc-zone').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
+      const deck = d.decks[Number(b.dataset.study)];
+      if (!deck) return;
+      setPref(d, 'lastDeck', deck.title);
+      mountStudyRound(zone(), d, { course: null, pool: seDeckItems(deck),
+        title: deck.title, count: 10, mode: 'round',
+        onDone: () => { zone().innerHTML = ''; drawDecks(); },
+        onExit: () => { zone().innerHTML = ''; drawDecks(); } });
+      scrollZone();
+    });
+    main.querySelectorAll('[data-flip-deck]').forEach(b => b.onclick = () => {
+      const deck = d.decks[Number(b.dataset.flipDeck)];
+      if (!deck) return;
+      const items = seDeckItems(deck);
+      mountFlipCards(zone(), d, { course: null, title: deck.title, deck,
+        pool: items,
+        cards: deck.cards.map((c, i) => ({ front: c.q, back: c.a,
+          item: items[i], cardIndex: i, starred: !!c.starred })),
+        onDone: () => { zone().innerHTML = ''; drawDecks(); },
+        onExit: () => { zone().innerHTML = ''; drawDecks(); } });
+      scrollZone();
     });
     main.querySelectorAll('[data-rename-deck]').forEach(b => b.onclick = () => {
       const deck = d.decks[Number(b.dataset.renameDeck)];
@@ -1951,19 +3313,16 @@ function viewFlashcards(main, d) {
       const name = prompt('Rename deck', deck.title);
       if (name && name.trim()) { deck.title = name.trim(); saveData(d); drawDecks(); toast('Deck renamed ✓', 'success'); }
     });
-    /* item 14: collapse away + undo */
     main.querySelectorAll('[data-del-deck]').forEach(b => b.onclick = () => {
       const i = Number(b.dataset.delDeck);
       collapseThen(b.closest('.deck-wrap'), () => {
         const removed = d.decks.splice(i, 1)[0];
-        if (study && study.deck === removed) { study = null; drawStudy(); }
         saveData(d); drawDecks();
         toast('Deck deleted.', null, { actionLabel: 'Undo', duration: 6000, onAction: () => {
           d.decks.splice(i, 0, removed); saveData(d); drawDecks();
         } });
       });
     });
-    /* item 24: drag-lift + up/down reorder, persisted in the state blob */
     main.querySelectorAll('[data-move-deck]').forEach(b => b.onclick = () => {
       const [i, dir] = b.dataset.moveDeck.split(':').map(Number);
       if (!d.decks[i + dir]) return;
@@ -1976,151 +3335,94 @@ function viewFlashcards(main, d) {
       saveData(d); drawDecks();
     });
   }
-  function drawStudy() {
-    const zone = $('#fc-zone');
-    if (!study) { zone.innerHTML = ''; return; }
-    const cards = study.deck.cards;
-    if (study.idx >= cards.length) {
-      const known = cards.filter(c => c.known === true).length;
-      zone.innerHTML = `<div class="card center"><h2>Deck finished</h2>
-        <p>You knew ${known} of ${cards.length}. Weak cards stay marked for next time.</p>
-        <p class="btn-row" style="justify-content:center">
-          <button class="btn btn-green" id="again">Study again</button>
-          <button class="btn btn-ghost" id="close-study">Close</button></p></div>`;
-      rbClickSpark(zone.querySelector('.card'));
-      $('#again').onclick = () => { study.idx = 0; study.flipped = false; drawStudy(); };
-      $('#close-study').onclick = () => { study = null; drawStudy(); drawDecks(); };
-      return;
-    }
-    const c = cards[study.idx];
-    const nextC = cards[study.idx + 1];
-    zone.innerHTML = `
-      <p class="small"><strong style="color:var(--heading)">${esc(study.deck.title)}</strong> · card <span data-rb-num="${study.idx + 1}">${study.idx + 1}</span> of ${cards.length}</p>
-      <div class="bar" style="margin-bottom:14px"><i style="width:${(study.idx / cards.length) * 100}%"></i></div>
-      <div class="rb-flash-stack">
-        ${nextC ? `<div class="card flash rb-flash-behind" aria-hidden="true"><div class="q">${esc(nextC.q)}</div></div>` : ''}
-        <div class="rb-flip ${study.flipped ? 'rb-flipped' : ''}" id="flash-card" role="button" tabindex="0"
-             aria-label="Flashcard, tap to flip, swipe right if you know it, left if still learning" data-effect="FlipCard Stack">
-          <div class="rb-flip-inner">
-            <div class="card flash rb-face rb-face-front"><div class="q">${esc(c.q)}</div><div class="hint">Tap to flip · swipe to grade</div></div>
-            <div class="card flash rb-face rb-face-back"><div class="q">${esc(c.a)}</div><div class="hint">Answer</div></div>
-          </div>
-        </div>
-      </div>
-      <div class="btn-row sticky-actions" style="justify-content:center">
-        <button class="btn btn-ghost rb-grade" id="dont-know">Still learning</button>
-        <button class="btn btn-green rb-grade" id="know">Know it (+5 XP)</button>
-      </div>`;
-    const cardEl = $('#flash-card');
-    let graded = false;
-    const grade = known => {
-      if (graded) return; graded = true;
-      cardEl.classList.add(known ? 'rb-throw-r' : 'rb-throw-l');
-      const btn = known ? $('#know') : $('#dont-know');
-      if (btn) btn.classList.add('rb-grade-hit');
-      const advance = () => {
-        if (known) {
-          if (c.known !== true) addXP(d, 5);
-          if (study.course) recordOutcome(d, study.course, 'flashcard', c.q, c.topic, true);
-          c.known = true;
-        } else {
-          if (study.course) recordOutcome(d, study.course, 'flashcard', c.q, c.topic, false);
-          touchStreak(d); c.known = false;
-        }
-        study.idx++; study.flipped = false; saveData(d); drawStudy(); drawDecks();
-      };
-      if (reducedMotion()) advance(); else setTimeout(advance, 230);
-    };
-    const flip = () => {
-      study.flipped = !study.flipped;
-      cardEl.classList.toggle('rb-flipped', study.flipped);
-    };
-    cardEl.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
-    /* finger-following drag: tap = flip, swipe = grade */
-    let sx = 0, sy = 0, dx = 0, dragging = false, lastX = 0, lastT = 0, vel = 0;
-    cardEl.addEventListener('pointerdown', e => {
-      sx = lastX = e.clientX; sy = e.clientY; dx = 0; dragging = false; vel = 0; lastT = performance.now();
-      try { cardEl.setPointerCapture(e.pointerId); } catch (err) {}
-    });
-    cardEl.addEventListener('pointermove', e => {
-      const mx = e.clientX - sx, my = e.clientY - sy;
-      if (!dragging && Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my)) {
-        dragging = true; cardEl.classList.add('rb-dragging');
-      }
-      if (!dragging) return;
-      dx = mx;
-      const now = performance.now();
-      if (now > lastT) vel = (e.clientX - lastX) / (now - lastT);
-      lastX = e.clientX; lastT = now;
-      cardEl.style.transform = 'translateX(' + dx + 'px) rotate(' + Math.max(-8, Math.min(8, dx / 18)) + 'deg)';
-      cardEl.classList.toggle('rb-swipe-know', dx > 40);
-      cardEl.classList.toggle('rb-swipe-learn', dx < -40);
-    });
-    const release = () => {
-      cardEl.classList.remove('rb-dragging', 'rb-swipe-know', 'rb-swipe-learn');
-      if (!dragging) { flip(); return; }
-      dragging = false;
-      if (dx > 90 || vel > 0.55) { cardEl.style.transform = ''; grade(true); }
-      else if (dx < -90 || vel < -0.55) { cardEl.style.transform = ''; grade(false); }
-      else cardEl.style.transform = ''; // spring back via CSS transition
-    };
-    cardEl.addEventListener('pointerup', release);
-    cardEl.addEventListener('pointercancel', () => {
-      dragging = false; cardEl.classList.remove('rb-dragging'); cardEl.style.transform = '';
-    });
-    $('#know').onclick = () => grade(true);
-    $('#dont-know').onclick = () => grade(false);
-  }
   let fcCourse = null;
   mountCoursePicker($('#fc-picker'), d, course => {
     fcCourse = course;
-    $('#fc-subject').innerHTML = loadingHTML(course.subject + ' flashcards');
+    $('#fc-subject').innerHTML = loadingHTML(course.subject + ' study');
     loadCourseData(course).then(({ core }) => {
-      const topics = [...new Set(core.flashcards.map(c => c.topic).filter(Boolean))];
+      const pool = seBuildItems(core);
+      const topics = core.topics.map(t => t.title);
       ensureData(d);
-      let fcTopic = topics.includes(d.prefs.fcTopic) ? d.prefs.fcTopic : '';
+      let fcTopic = topics.includes(params.get('topic')) ? params.get('topic')
+        : (topics.includes(d.prefs.fcTopic) ? d.prefs.fcTopic : '');
+      let mode = ['round', 'flip', 'starred'].includes(params.get('mode'))
+        ? params.get('mode') : (d.prefs.studyMode || 'round');
+      const due = pool.filter(i => seIsDue(d, course, i));
+      const starredItems = pool.filter(i => seIsStarred(d, course, i));
+      const ms = memoryStrength(d, course);
       $('#fc-subject').innerHTML = `
-        <p>${core.flashcards.length} flashcards for <strong style="color:var(--heading)">${esc(courseLabel(course))}</strong>.</p>
-        <label>Topic</label>
+        <p>${esc(courseLabel(course))} · mastery <strong style="color:var(--heading)">${seMastery(d, course, pool)}%</strong>
+          ${ms ? '· Memory Strength ' + ms.pct + '%' : ''}
+          ${due.length ? '· <strong style="color:var(--heading)">' + due.length + ' due today</strong>' : ''}</p>
+        <label>Mode</label>
+        <div class="chips pill-glide" id="fc-modes">
+          <button type="button" class="chip ${mode === 'round' ? 'active' : ''}" data-mode="round">Study round</button>
+          <button type="button" class="chip ${mode === 'flip' ? 'active' : ''}" data-mode="flip">Flip cards</button>
+          <button type="button" class="chip ${mode === 'starred' ? 'active' : ''}" data-mode="starred">★ Starred (${starredItems.length})</button>
+        </div>
+        <label>Topic / unit</label>
         <div class="chips pill-glide" id="fc-topics">
           <button type="button" class="chip ${!fcTopic ? 'active' : ''}" data-topic="">All topics</button>
-          ${topics.map(t => `<button type="button" class="chip ${t === fcTopic ? 'active' : ''}" data-topic="${esc(t)}">${esc(t)}</button>`).join('')}
+          ${topics.map(t => `<button type="button" class="chip ${t === fcTopic ? 'active' : ''}" data-topic="${esc(t)}">${esc(t)} · ${seMastery(d, course, pool.filter(i => i.topic === t))}%</button>`).join('')}
         </div>
-        <p class="mt"><button class="btn btn-grad" id="fc-start">Start subject deck (30 cards)</button></p>
-        ${(() => { const ms = memoryStrength(d, course); const due = dueItems(d, course, 'flashcard');
-          return `<p class="small mt">${ms ? 'Memory Strength: <strong style="color:var(--heading)">' + ms.pct + '%</strong> across ' + ms.seen + ' cards seen. ' : ''}
-            ${due.length ? due.length + ' wrong answers due to resurface. <button class="btn btn-green btn-sm" id="fc-wrong">Study wrong answers</button>'
-              : 'Missed cards resurface here next session, then after 1, 3 and 7 days.'}</p>`; })()}`;
-      const wrongBtn = $('#fc-wrong');
-      if (wrongBtn) wrongBtn.onclick = () => {
-        const due = dueItems(d, course, 'flashcard');
-        const byFront = new Map(core.flashcards.map(c => [c.front, c]));
-        const cards = due.map(o => byFront.get(o.text)).filter(Boolean)
-          .map(c => ({ q: c.front, a: c.back, topic: c.topic, known: null }));
-        if (!cards.length) return toast('Those cards are from another subject — switch subject above.', 'error');
-        study = { deck: { title: 'Wrong answers — ' + courseLabel(course), cards },
-                  idx: 0, flipped: false, course };
-        drawStudy(); $('#fc-zone').scrollIntoView({ behavior: 'smooth' });
-      };
+        <p class="mt btn-row"><button class="btn btn-grad btn-lg" id="fc-start">Start studying</button>
+        ${due.length ? '<button class="btn btn-green" id="fc-due">Due today (' + due.length + ')</button>' : ''}
+        <button class="btn btn-ghost" id="fc-match">Match game</button></p>
+        <p class="small">Questions escalate as you learn: multiple choice → fill-in-blank → type the answer.
+          Misses come back in the same round, then resurface after 1, 3, 7 and 14 days.</p>`;
+      $('#fc-modes').querySelectorAll('.chip').forEach(ch => ch.onclick = () => {
+        mode = ch.dataset.mode;
+        $('#fc-modes').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === ch));
+        setPref(d, 'studyMode', mode);
+      });
       $('#fc-topics').querySelectorAll('.chip').forEach(ch => ch.onclick = () => {
         fcTopic = ch.dataset.topic;
         $('#fc-topics').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === ch));
         setPref(d, 'fcTopic', fcTopic);
       });
-      mountUnderline($('#fc-topics'));
+      mountUnderline($('#fc-modes')); mountUnderline($('#fc-topics'));
+      const startRound = onlyIds => mountStudyRound(zone(), d, {
+        course, core, pool, topic: fcTopic || undefined,
+        title: course.subject + (fcTopic ? ' — ' + fcTopic : ''),
+        count: 10, onlyIds, mode: 'round',
+        onDone: () => { zone().innerHTML = ''; },
+        onExit: () => { zone().innerHTML = ''; } });
       $('#fc-start').onclick = () => {
-        const topic = fcTopic;
-        const pool = topic ? core.flashcards.filter(c => c.topic === topic) : core.flashcards;
-        if (!pool.length) return toast('No flashcards for that topic yet.', 'error');
-        study = {
-          deck: { title: courseLabel(course) + (topic ? ' — ' + topic : ''),
-                  cards: shuffle(pool).slice(0, 30).map(c => ({ q: c.front, a: c.back, topic: c.topic, known: null })) },
-          idx: 0, flipped: false, course
-        };
-        trackActivity(d, 'deck', 'Flashcards — ' + study.deck.title, '/app/flashcards', { course: courseKey(course), topic });
-        drawStudy(); $('#fc-zone').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
+        if (mode === 'flip') {
+          const items = pool.filter(i => (i.kind === 'term' || i.kind === 'flashcard') &&
+            (!fcTopic || i.topic === fcTopic));
+          if (!items.length) return toast('No cards for that topic yet.', 'error');
+          mountFlipCards(zone(), d, { course, pool,
+            title: course.subject + (fcTopic ? ' — ' + fcTopic : ''),
+            topic: fcTopic,
+            cards: shuffle(items).slice(0, 30).map(i => ({
+              front: i.kind === 'term' ? i.term : i.prompt,
+              back: i.kind === 'term' ? i.definition : i.answer, item: i })),
+            onDone: () => { zone().innerHTML = ''; },
+            onExit: () => { zone().innerHTML = ''; } });
+        } else if (mode === 'starred') {
+          const items = pool.filter(i => seIsStarred(d, course, i) &&
+            (!fcTopic || i.topic === fcTopic));
+          if (!items.length) return toast('No starred items yet — tap ☆ during a round.', 'error');
+          startRound(items.map(i => i.id));
+        } else startRound(null);
+        scrollZone();
       };
-    }).catch(() => { $('#fc-subject').innerHTML = errorHTML('flashcards'); });
+      const dueBtn = $('#fc-due');
+      if (dueBtn) dueBtn.onclick = () => {
+        startRound(due.map(i => i.id)); scrollZone();
+      };
+      $('#fc-match').onclick = () => {
+        mountMatchGame(zone(), d, { course, pool, topic: fcTopic || undefined,
+          onDone: () => { zone().innerHTML = ''; } });
+        scrollZone();
+      };
+      if (params.get('due') === '1' && due.length) {
+        startRound(due.map(i => i.id)); scrollZone();
+      } else if (params.get('autostart') === '1') {
+        $('#fc-start').click();
+      }
+    }).catch(() => { $('#fc-subject').innerHTML = errorHTML('study'); });
   });
   drawDecks();
   $('#deck-form').onsubmit = async e => {
@@ -2168,17 +3470,19 @@ function viewFlashcards(main, d) {
   };
 }
 
+
 /* ---------------- Learn (real subject browser) ---------------- */
 function viewLearn(main, d) {
-  d.subtopicsDone = d.subtopicsDone || [];
+  ensureData(d);
   main.innerHTML = `
-    ${head('Learn', 'Real lessons for your subject and exam board. Finish a topic for +15 XP.')}
+    ${head('Learn', 'Short lessons that check you as you go — teach, check, apply. No passive reading.')}
     <div id="learn-picker"></div>
     <div id="learn-zone" class="mt">${loadingHTML('lessons')}</div>`;
   mountCoursePicker($('#learn-picker'), d, course => {
     const zone = $('#learn-zone');
     zone.innerHTML = loadingHTML(course.subject + ' lessons');
     loadCourseData(course).then(({ core, overlay }) => {
+      const pool = seBuildItems(core);
       const doneKey = st => course.level + ':' + course.slug + ':' + st.title;
       function drawList() {
         const total = core.topics.reduce((n, t) => n + t.subtopics.length, 0);
@@ -2187,66 +3491,113 @@ function viewLearn(main, d) {
         zone.innerHTML = overlayHTML(course, overlay) + `
           <div class="card mt"><h2>${esc(core.subject)}</h2>
             ${core.overview ? `<p>${esc(core.overview)}</p>` : ''}
-            <p class="small">${done} of ${total} topics completed</p>
+            <p class="small">${done} of ${total} lessons completed · mastery ${seMastery(d, course, pool)}%</p>
             <div class="bar"><i style="width:${total ? (done / total) * 100 : 0}%"></i></div></div>
-          ${core.topics.map((t, ti) => `<div class="card mt"><h2>${esc(t.title)}</h2>
-            ${t.subtopics.map((st, si) => `<div class="row"><span>
-              <strong style="color:var(--heading)">${esc(st.title)}</strong></span>
+          ${core.topics.map((t, ti) => {
+            const mastery = seMastery(d, course, pool.filter(i => i.topic === t.title));
+            return `<div class="card mt se-path-unit">
+            <div class="se-path-head">${rbRingHTML(mastery, esc(t.title) + ' mastery')}
+              <div><h2>${esc(t.title)}</h2>
+              <p class="small">${mastery}% mastery · ${t.subtopics.length} lessons</p>
+              <p class="btn-row"><button class="btn btn-grad btn-sm" data-study-unit="${esc(t.title)}">Study unit</button>
+              ${course.level === 'BTEC' ? '<a class="btn btn-ghost btn-sm" href="/app/coursework" data-link>Coursework Coach</a>' : ''}</p></div></div>
+            ${t.subtopics.map((st, si) => {
+              const prog = d.lessonProgress[doneKey(st)];
+              return `<div class="row"><span>
+              <strong style="color:var(--heading)">${esc(st.title)}</strong>
+              ${prog && prog.checksTotal ? `<br><span class="small">Checks ${prog.checksCorrect}/${prog.checksTotal}</span>` : ''}</span>
               <span>${d.subtopicsDone.includes(doneKey(st)) ? '<span class="badge">✓ Done</span> ' : ''}
-              <button class="btn btn-green btn-sm" data-open="${ti}:${si}">Read</button></span></div>`).join('')}
-            <p class="btn-row"><button class="btn btn-ghost btn-sm" data-practise="${esc(t.title)}">Practise this topic →</button></p>
-            </div>`).join('')}
-          ${core.glossary.length ? `<div class="card mt"><h2>Glossary</h2>
+              <button class="btn btn-green btn-sm" data-open="${ti}:${si}">Lesson</button></span></div>`;
+            }).join('')}
+            </div>`;
+          }).join('')}
+          ${core.glossary.length ? `<details class="card mt"><summary><strong style="color:var(--heading)">Glossary reference</strong></summary>
             ${core.glossary.map(g => `<div class="row"><span><strong style="color:var(--heading)">${esc(g.term)}</strong>
-              <br><span class="small">${esc(g.definition)}${g.example ? ' — ' + esc(g.example) : ''}</span></span></div>`).join('')}</div>` : ''}
-          ${core.formulas.length ? `<div class="card mt"><h2>Formulas &amp; procedures</h2>
+              <br><span class="small">${esc(g.definition)}${g.example ? ' — ' + esc(g.example) : ''}</span></span></div>`).join('')}</details>` : ''}
+          ${core.formulas.length ? `<details class="card mt"><summary><strong style="color:var(--heading)">Formulas &amp; procedures</strong></summary>
             ${core.formulas.map(f => `<div class="row"><span><strong style="color:var(--heading)">${esc(f.name)}</strong>
-              <br><span class="small">${esc(f.formula)}${f.when ? '<br>Use: ' + esc(f.when) : ''}${f.example ? '<br>Example: ' + esc(f.example) : ''}</span></span></div>`).join('')}</div>` : ''}
-          ${core.practicals.length ? `<div class="card mt"><h2>Required practicals</h2>
+              <br><span class="small">${esc(f.formula)}${f.when ? '<br>Use: ' + esc(f.when) : ''}${f.example ? '<br>Example: ' + esc(f.example) : ''}</span></span></div>`).join('')}</details>` : ''}
+          ${core.practicals.length ? `<details class="card mt"><summary><strong style="color:var(--heading)">Required practicals</strong></summary>
             ${core.practicals.map(pr => `<div class="row"><span><strong style="color:var(--heading)">${esc(pr.name)}</strong>
-              ${pr.detail ? `<br><span class="small">${esc(pr.detail)}</span>` : ''}</span></div>`).join('')}</div>` : ''}`;
-        zone.querySelectorAll('[data-practise]').forEach(b => b.onclick = () => {
-          try { localStorage.setItem('reviseai_practise', JSON.stringify(
-            { course: courseKey(course), topic: b.dataset.practise })); } catch (e) {}
-          go('/app/quizzes');
+              ${pr.detail ? `<br><span class="small">${esc(pr.detail)}</span>` : ''}</span></div>`).join('')}</details>` : ''}`;
+        zone.querySelectorAll('[data-rb-ring]').forEach(r => rbSetRing(r, Number(r.dataset.rbRing) || 0));
+        zone.querySelectorAll('[data-study-unit]').forEach(b => b.onclick = () => {
+          go('/app/flashcards?topic=' + encodeURIComponent(b.dataset.studyUnit) + '&autostart=1');
         });
         zone.querySelectorAll('[data-open]').forEach(b => b.onclick = () => {
           const [ti, si] = b.dataset.open.split(':').map(Number);
-          trackActivity(d, 'lesson', 'Lesson — ' + core.topics[ti].subtopics[si].title +
-            ' (' + courseLabel(course) + ')', '/app/learn', { course: courseKey(course), topic: core.topics[ti].title });
-          setPref(d, 'learnTopic', core.topics[ti].title);
-          drawReader(core.topics[ti], core.topics[ti].subtopics[si]);
+          startLesson(core.topics[ti], core.topics[ti].subtopics[si]);
           zone.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
         });
       }
-      function section(title, items) {
-        if (!items || !items.length) return '';
-        return `<h3 class="mt">${title}</h3><ul>${items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
-      }
-      function drawReader(topic, st) {
-        const done = d.subtopicsDone.includes(doneKey(st));
-        zone.innerHTML = `<div class="card">
-          <p class="btn-row"><button class="btn btn-ghost btn-sm" id="learn-back">← All topics</button></p>
-          <span class="badge">${esc(topic.title)}</span>
-          <h2 style="margin-top:12px">${esc(st.title)}</h2>
-          ${st.notes.split(/\n+/).filter(Boolean).map(par => `<p>${esc(par)}</p>`).join('')}
-          ${section('Key points', st.keyPoints)}
-          ${section('Examples', st.examples)}
-          ${section('Exam tips', st.examTips)}
-          ${section('Watch out for', st.misconceptions)}
-          <p class="btn-row mt"><button class="btn ${done ? 'btn-ghost' : 'btn-green'}" id="learn-done" ${done ? 'disabled' : ''}>
-            ${done ? '✓ Completed' : 'Mark complete (+15 XP)'}</button></p></div>`;
-        $('#learn-back').onclick = drawList;
-        const btn = $('#learn-done');
-        if (btn && !done) btn.onclick = () => {
-          d.subtopicsDone.push(doneKey(st)); addXP(d, 15); saveData(d);
-          toast('+15 XP — topic complete!', 'success'); drawReader(topic, st);
-        };
+      function startLesson(topic, st) {
+        trackActivity(d, 'lesson', 'Lesson — ' + st.title + ' (' + courseLabel(course) + ')',
+          '/app/learn', { course: courseKey(course), topic: topic.title, subtopic: st.title });
+        setPref(d, 'learnTopic', topic.title);
+        const segments = seLessonSegments(st);
+        const subItems = pool.filter(i => i.subtopic === st.title);
+        const checkPool = subItems.length >= 3 ? subItems
+          : pool.filter(i => i.topic === topic.title);
+        let seg = 0, checksCorrect = 0, checksTotal = 0;
+        function drawSegment() {
+          if (seg >= segments.length) return drawApply();
+          const kp = (st.keyPoints || [])[seg % Math.max(1, (st.keyPoints || []).length)];
+          zone.innerHTML = `<div class="card se-lesson">
+            <p class="btn-row"><button class="btn btn-ghost btn-sm" id="lesson-back">← All topics</button>
+              <span class="badge">${esc(topic.title)}</span></p>
+            <h2>${esc(st.title)}</h2>
+            <p class="small">Part ${seg + 1} of ${segments.length}</p>
+            <div class="bar" style="margin-bottom:16px"><i style="width:${seg / segments.length * 100}%"></i></div>
+            <p class="se-lesson-text">${esc(segments[seg])}</p>
+            ${kp ? `<p class="se-keypoint"><strong style="color:var(--heading)">Key point:</strong> ${esc(kp)}</p>` : ''}
+            ${seg === segments.length - 1 && (st.examTips || []).length
+              ? `<p class="small"><strong style="color:var(--heading)">Exam tip:</strong> ${esc(st.examTips[0])}</p>` : ''}
+            <p class="btn-row mt sticky-actions">
+              <button class="btn btn-grad btn-lg" id="lesson-check">Check me</button>
+              <button class="btn btn-ghost" id="lesson-skip">Skip check</button></p>
+            <div id="lesson-check-zone" class="mt"></div></div>`;
+          zone.querySelector('#lesson-back').onclick = drawList;
+          zone.querySelector('#lesson-skip').onclick = () => { seg++; drawSegment(); };
+          zone.querySelector('#lesson-check').onclick = () => {
+            zone.querySelector('#lesson-check').disabled = true;
+            mountStudyRound(zone.querySelector('#lesson-check-zone'), d, {
+              course, core, pool: checkPool.length ? checkPool : pool,
+              subtopic: checkPool === subItems ? st.title : undefined,
+              topic: checkPool === subItems ? undefined : topic.title,
+              count: 1, noMatching: true, title: 'Quick check',
+              onRoundComplete: r => { checksTotal += r.answered; checksCorrect += r.correct; },
+              onDone: () => { seg++; drawSegment(); },
+              onExit: () => { seg++; drawSegment(); }
+            });
+          };
+        }
+        function drawApply() {
+          zone.innerHTML = `<div class="card"><span class="badge">${esc(topic.title)}</span>
+            <h2 style="margin-top:10px">Apply it — ${esc(st.title)}</h2>
+            <p>Short round on this lesson. This is where the XP and mastery come from.</p>
+            <div id="lesson-apply-zone"></div></div>`;
+          mountStudyRound(zone.querySelector('#lesson-apply-zone'), d, {
+            course, core, pool: checkPool.length ? checkPool : pool,
+            subtopic: checkPool === subItems ? st.title : undefined,
+            topic: checkPool === subItems ? undefined : topic.title,
+            count: 8, title: st.title,
+            onRoundComplete: r => {
+              checksTotal += r.answered; checksCorrect += r.correct;
+              d.lessonProgress[doneKey(st)] = {
+                checksCorrect, checksTotal, completedAt: new Date().toISOString() };
+              if (!d.subtopicsDone.includes(doneKey(st))) d.subtopicsDone.push(doneKey(st));
+              saveData(d);
+            },
+            onDone: drawList, onExit: drawList
+          });
+        }
+        drawSegment();
       }
       drawList();
     }).catch(() => { zone.innerHTML = errorHTML('lessons'); });
   });
 }
+
 
 /* ---------------- AI tutor (demo brain + API stub) ---------------- */
 function demoTutorReply(q) {
@@ -2265,7 +3616,7 @@ function demoTutorReply(q) {
     return 'Multi-store model: sensory register → short-term memory (7±2 items, about 18–30 seconds) → long-term memory, via rehearsal. Link each store to capacity, duration and coding for full marks.';
   if (/^(hi|hello|hey)\b/.test(s))
     return 'Hey! Ask me about a topic, or paste an answer and I will mark it. Try: "Explain quadratic equations" or "How do I structure an essay?"';
-  return 'Good question. In the full version the AI tutor answers this properly — this demo build has a small local brain. Try asking about quadratics, cells, essays, break-even, memory, or your revision plan.';
+  return 'Good question — I could not reach the AI or find that in your notes just now. Try asking about a topic from your subject, or pick your subject above so I can search its notes.';
 }
 function markingFeedback(text) {
   const words = text.trim().split(/\s+/).filter(Boolean).length;
@@ -2273,11 +3624,11 @@ function markingFeedback(text) {
   const hasEvidence = /["“”']/.test(text) || /\bfor example\b/i.test(text);
   const hasLink = /\b(therefore|this shows|overall|in conclusion|because)\b/i.test(text);
   const score = Math.min(10, 3 + (words > 80 ? 2 : words > 40 ? 1 : 0) + (paras > 1 ? 2 : 0) + (hasEvidence ? 2 : 0) + (hasLink ? 1 : 0));
-  return `Demo marking: ${score}/10 · ${words} words · ${paras} paragraph(s).\n` +
+  return `Local marking estimate: ${score}/10 · ${words} words · ${paras} paragraph(s).\n` +
     (hasEvidence ? '✓ You used evidence/examples. ' : '✗ Add a short quotation or example as evidence. ') +
     (hasLink ? '✓ You linked points with connectives. ' : '✗ Link back with "this shows…" or "therefore…". ') +
     (words < 60 ? 'Develop each point further — aim for 100+ words.' : 'Good length. Now tighten your opening point.') +
-    '\nFull AI marking switches on with the tutor API key.';
+    '\nThis is a local estimate while the AI marker is busy — paste it again in a minute for full AI marking.';
 }
 
 const STOPWORDS = new Set('what is the a an how do does why when where which who can you explain tell me about of in on for to and or with it this that are was were be been i my we'.split(' '));
@@ -2311,12 +3662,13 @@ function backendTutorReply(core, course, q) {
 }
 
 function viewTutor(main, d) {
+  ensureData(d);
   main.innerHTML = `
-    ${head('AI Tutor', 'Ask, get marked, improve. AI answers are grounded in your subject notes when the AI key is switched on.')}
+    ${head('AI Tutor', 'Ask, get marked, improve. Answers are grounded in your subject notes, with citations — and the tutor remembers this conversation.')}
     <div id="tutor-picker"></div>
     <div class="card mt">
       <div class="chat" id="chat">
-        <div class="msg bot"><strong>ReviseAI Tutor:</strong> Hey! Pick your subject above, ask me a question from it, or switch to marking and paste an answer.</div>
+        <div class="msg bot"><strong>ReviseAI Tutor:</strong> Hey! Ask me about your subject, paste an answer to be marked, or tap “Quiz me” after an answer and I'll test you on it.</div>
       </div>
       <div class="chips pill-glide mt">
         <button class="chip active" id="mode-ask">Ask a question</button>
@@ -2324,240 +3676,217 @@ function viewTutor(main, d) {
       </div>
       <form id="tutor-form">
         <label for="t-input" id="t-label">Your question</label>
-        <textarea id="t-input" required placeholder="e.g. Explain quadratic equations simply"></textarea>
-        <p class="mt"><button class="btn btn-grad" type="submit">Send</button></p>
+        <textarea id="t-input" required placeholder="e.g. Explain limited liability simply"></textarea>
+        <p class="btn-row mt"><button class="btn btn-grad" type="submit">Send</button>
+        <span class="small" id="t-count"></span></p>
       </form>
     </div>`;
-  ensureData(d);
   let mode = d.prefs.tutorMode === 'mark' ? 'mark' : 'ask', course = null;
+  const history = []; // {role, content} — sent to /api/tutor, capped server-side
+  let lastTopic = '';
   mountCoursePicker($('#tutor-picker'), d, c => { course = c; });
   const setMode = m => {
     mode = m;
     $('#mode-ask').classList.toggle('active', m === 'ask');
     $('#mode-mark').classList.toggle('active', m === 'mark');
     $('#t-label').textContent = m === 'ask' ? 'Your question' : 'Paste your answer to be marked';
-    $('#t-input').placeholder = m === 'ask' ? 'e.g. Explain quadratic equations simply' : 'Paste your paragraph or essay answer here…';
+    $('#t-input').placeholder = m === 'ask'
+      ? 'e.g. Explain limited liability simply'
+      : 'Paste your paragraph or essay answer here… (feedback only — I never rewrite assessed work)';
   };
   mountUnderline($('#mode-ask').closest('.chips'));
   $('#mode-ask').onclick = () => { setMode('ask'); setPref(d, 'tutorMode', 'ask'); };
   $('#mode-mark').onclick = () => { setMode('mark'); setPref(d, 'tutorMode', 'mark'); };
   setMode(mode);
-  function rbChatAtBottom(chat) {
+  $('#t-input').addEventListener('input', e => {
+    const cap = mode === 'mark' ? 12000 : 4000;
+    $('#t-count').textContent = e.target.value.length + ' / ' + cap;
+  });
+  function chatAtBottom(chat) {
     return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 90;
   }
-  function bubble(text, me) {
+  function bubble(html, me, isHTML) {
     const chat = $('#chat');
-    const stick = rbChatAtBottom(chat);
+    const stick = chatAtBottom(chat);
     const div = document.createElement('div');
     div.className = 'msg rb-msg-in ' + (me ? 'me' : 'bot');
-    div.textContent = text;
+    if (isHTML) div.innerHTML = html; else div.textContent = html;
     chat.appendChild(div);
     if (stick || me) chat.scrollTop = chat.scrollHeight;
     return div;
   }
-  /* Stream the reply in word chunks with a fade, throttled ~50ms */
-  function rbStreamReply(el, text) {
+  function followChips(topic) {
     const chat = $('#chat');
-    if (reducedMotion()) { el.textContent = text; return; }
-    const words = String(text).split(/(\s+)/);
-    el.textContent = '';
-    let i = 0;
-    const step = () => {
-      if (!el.isConnected) return;
-      const stick = chat && rbChatAtBottom(chat);
-      const frag = document.createDocumentFragment();
-      for (let n = 0; n < 6 && i < words.length; n++, i++) {
-        const s = document.createElement('span');
-        s.className = 'rb-word'; s.textContent = words[i];
-        frag.appendChild(s);
-      }
-      el.appendChild(frag);
-      if (stick) chat.scrollTop = chat.scrollHeight;
-      if (i < words.length) setTimeout(step, 50);
+    const row = document.createElement('div');
+    row.className = 'chips se-follow-chips';
+    row.innerHTML = `
+      <button type="button" class="chip" data-follow="quiz">Quiz me on this</button>
+      <button type="button" class="chip" data-follow="simpler">Explain simpler</button>
+      <button type="button" class="chip" data-follow="exam">Exam-style question</button>`;
+    chat.appendChild(row);
+    chat.scrollTop = chat.scrollHeight;
+    row.querySelector('[data-follow="quiz"]').onclick = () => {
+      go('/app/flashcards?autostart=1' + (topic ? '&topic=' + encodeURIComponent(topic) : ''));
     };
-    step();
+    row.querySelector('[data-follow="simpler"]').onclick = () =>
+      send('Explain that more simply, with a everyday example.', 'ask');
+    row.querySelector('[data-follow="exam"]').onclick = () =>
+      send('Give me one exam-style question on this topic, then wait for my answer before marking it.', 'ask');
   }
-  $('#tutor-form').onsubmit = async e => {
-    e.preventDefault();
-    const text = $('#t-input').value.trim();
+  async function send(text, sendMode) {
+    text = String(text || '').trim();
     if (!text) return;
     bubble(text, true);
-    $('#t-input').value = '';
-    const thinking = bubble('', false);
-    thinking.innerHTML = '<span class="rb-typing" data-effect="TextType" aria-label="Thinking"><i></i><i></i><i></i></span>';
-    let reply = null;
+    history.push({ role: 'user', content: text.slice(0, 2000) });
+    const thinking = bubble('<span class="rb-typing" aria-label="Thinking"><i></i><i></i><i></i></span>', false, true);
     let core = null;
     if (course) { try { core = (await loadCourseData(course)).core; } catch (err) {} }
-    const snippets = core
-      ? tutorHits(core, text).slice(0, 3).map(h => h.where + ': ' + h.text.slice(0, 1000))
-      : [];
+    const hits = core ? tutorHits(core, text) : [];
+    const snippets = hits.slice(0, 3).map(h => h.where + ': ' + h.text.slice(0, 1000));
+    if (hits.length) lastTopic = String(hits[0].where).split(' → ')[0];
+    let reply = null, source = 'ai';
     try {
       const r = await fetch('/api/tutor', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode, message: text,
+        body: JSON.stringify({ mode: sendMode, message: text,
+          history: history.slice(-12),
           context: { course: course ? courseLabel(course) : '', snippets } })
       });
       const j = await r.json().catch(() => null);
       if (r.ok && j && j.reply) reply = j.reply;
-    } catch (err) { /* local demo / API not configured: fall through */ }
-    if (!reply && mode === 'mark') reply = markingFeedback(text);
+    } catch (err) { /* fall through to honest local fallback */ }
+    if (!reply && sendMode === 'mark') { reply = markingFeedback(text); source = 'local-marking'; }
     if (!reply && course && core) {
-      try {
-        reply = backendTutorReply(core, course, text) ||
-          'I could not find that in your ' + courseLabel(course) + ' notes. Try a keyword from one of these topics: ' +
-          core.topics.slice(0, 6).map(t => t.title).join(', ') + '. Full AI answers switch on with the tutor API key.';
-      } catch (err) { reply = demoTutorReply(text); }
+      reply = backendTutorReply(core, course, text);
+      source = 'notes';
+      if (!reply) {
+        reply = 'I could not find that in your ' + courseLabel(course) +
+          ' notes. Try a keyword from one of these topics: ' +
+          core.topics.slice(0, 6).map(t => t.title).join(', ') + '.';
+        source = 'notes';
+      }
     }
-    if (!reply) reply = demoTutorReply(text);
-    rbStreamReply(thinking, reply);
-    addXP(d, 2); saveData(d);
+    if (!reply) { reply = demoTutorReply(text); source = 'local'; }
+    history.push({ role: 'assistant', content: String(reply).slice(0, 2000) });
+    const sourceLabel = source === 'ai' ? ''
+      : source === 'local-marking' ? '<p class="small"><span class="badge amber">Local marking estimate — AI busy</span></p>'
+      : source === 'notes' ? '<p class="small"><span class="badge amber">From your subject notes — AI busy</span></p>'
+      : '<p class="small"><span class="badge amber">Offline help</span></p>';
+    const cites = hits.slice(0, 3).map(h =>
+      `<span class="badge se-cite">${esc(h.where)}</span>`).join(' ');
+    thinking.innerHTML = sourceLabel + mdHTML(reply) +
+      (cites ? `<p class="se-cites">${cites}</p>` : '');
+    const chat = $('#chat');
+    chat.scrollTop = chat.scrollHeight;
+    followChips(lastTopic);
+    trackActivity(d, 'tutor', 'AI Tutor — ' + (course ? courseLabel(course) : ''),
+      '/app/tutor', { course: course ? courseKey(course) : null, topic: lastTopic });
+  }
+  $('#tutor-form').onsubmit = e => {
+    e.preventDefault();
+    const text = $('#t-input').value.trim();
+    if (!text) return;
+    $('#t-input').value = '';
+    $('#t-count').textContent = '';
+    send(text, mode);
   };
 }
 
+
 /* ---------------- quizzes (real subject questions, self-marked) ---------------- */
 function viewQuizzes(main, d) {
-  let state = null, course = null;
+  ensureData(d);
+  const params = new URLSearchParams(location.search);
+  let course = null;
   main.innerHTML = `
-    ${head('Quizzes', '10 questions from your subject. Write your answer, reveal the marking points, mark yourself honestly.')}
+    ${head('Quizzes & Tests', 'Mixed study rounds, timed exam-style tests and Match — misses always come back.')}
     <div id="quiz-picker"></div>
     <div id="quiz-zone" class="mt"></div>
     <div class="card mt"><h2>Past scores</h2><div id="score-list"></div></div>`;
-  mountCoursePicker($('#quiz-picker'), d, c => { course = c; state = null; draw(); });
   function drawScores() {
-    $('#score-list').innerHTML = d.quizScores.length
-      ? d.quizScores.slice().reverse().map(s =>
+    const el = $('#score-list');
+    if (!el) return;
+    el.innerHTML = d.quizScores.length
+      ? d.quizScores.slice().reverse().slice(0, 12).map(s =>
         `<div class="row"><span>${esc(s.date)}${s.subject ? ' · ' + esc(s.subject) : ''}</span>
          <span class="badge ${s.pct >= 70 ? '' : 'amber'}">${s.score}/${s.total} · ${s.pct}%</span></div>`).join('')
-      : '<p>No quizzes yet — your scores will show here.</p>';
+      : '<p>No tests yet — your scores will show here.</p>';
   }
-  function draw() {
+  mountCoursePicker($('#quiz-picker'), d, c => {
+    course = c;
     const zone = $('#quiz-zone');
-    if (!course) { zone.innerHTML = loadingHTML('subjects'); return; }
-    if (!state) {
-      const dueQ = dueItems(d, course, 'question');
-      zone.innerHTML = `<div class="card center"><h2>${esc(courseLabel(course))} quiz</h2>
-        <p>10 questions sampled from ${course.counts.questions} in your subject backend.</p>
-        <div id="quiz-topics">${loadingHTML('topics')}</div>
-        <p class="mt"><button class="btn btn-grad" id="start-quiz">Start quiz</button>
-        ${dueQ.length ? '<button class="btn btn-green" id="start-wrong">Wrong answers (' + dueQ.length + ' due)</button>' : ''}</p>
-        <p class="small">Missed questions resurface next session, then after 1, 3 and 7 days. Everything free.</p></div>`;
-      let practiseTopic = '';
-      try {
-        const saved = JSON.parse(localStorage.getItem('reviseai_practise') || 'null');
-        if (saved && saved.course === courseKey(course)) practiseTopic = saved.topic || '';
-        localStorage.removeItem('reviseai_practise');
-      } catch (e) {}
-      loadCourseData(course).then(({ core }) => {
-        const el = $('#quiz-topics'); if (!el) return;
-        ensureData(d);
-        const topics = [...new Set(core.questions.map(q => q.topic).filter(Boolean))];
-        let chosen = topics.includes(practiseTopic) ? practiseTopic
-          : (topics.includes(d.prefs.quizTopic) ? d.prefs.quizTopic : '');
-        el.dataset.topic = chosen;
-        el.innerHTML = `<label>Topic (questions by topic)</label>
-          <div class="chips pill-glide" style="justify-content:center">
+    zone.innerHTML = loadingHTML(course.subject + ' quizzes');
+    loadCourseData(course).then(({ core }) => {
+      const pool = seBuildItems(core);
+      const topics = core.topics.map(t => t.title);
+      let chosen = topics.includes(params.get('topic')) ? params.get('topic')
+        : (topics.includes(d.prefs.quizTopic) ? d.prefs.quizTopic : '');
+      let testCount = 10;
+      const due = pool.filter(i => seIsDue(d, course, i));
+      function drawHub() {
+        zone.innerHTML = `<div class="card">
+          <h2>${esc(courseLabel(course))}</h2>
+          <p class="small">Mastery ${seMastery(d, course, pool)}%
+            ${due.length ? '· ' + due.length + ' due today' : ''}
+            · Daily quest ${Math.min(seDailyCount(d), seDailyTarget(d))}/${seDailyTarget(d)}</p>
+          <label>Topic / unit</label>
+          <div class="chips pill-glide" id="quiz-topics">
             <button type="button" class="chip ${!chosen ? 'active' : ''}" data-qtopic="">All topics</button>
             ${topics.map(t => `<button type="button" class="chip ${t === chosen ? 'active' : ''}" data-qtopic="${esc(t)}">${esc(t)}</button>`).join('')}
           </div>
-          ${practiseTopic && !topics.includes(practiseTopic)
-            ? '<p class="small mt">Practising: <strong style="color:var(--heading)">' + esc(practiseTopic) + '</strong></p>' : ''}`;
-        if (practiseTopic && !topics.includes(practiseTopic)) el.dataset.keyword = practiseTopic;
-        el.querySelectorAll('[data-qtopic]').forEach(ch => ch.onclick = () => {
-          el.dataset.topic = ch.dataset.qtopic;
-          el.querySelectorAll('[data-qtopic]').forEach(x => x.classList.toggle('active', x === ch));
-          setPref(d, 'quizTopic', ch.dataset.qtopic);
+          <div class="grid2">
+            <div class="card"><h3>Study round</h3>
+              <p class="small">10 mixed questions — MCQ, fill-in-blank, typed recall, matching. Misses re-asked.</p>
+              <p class="btn-row"><button class="btn btn-grad" id="q-round">Start round</button>
+              ${due.length ? '<button class="btn btn-green" id="q-due">Due today (' + due.length + ')</button>' : ''}</p></div>
+            <div class="card"><h3>Test mode</h3>
+              <p class="small">Timed exam questions, marks-weighted, per-question review.</p>
+              <div class="chips pill-glide" id="test-counts">
+                ${[5, 10, 15].map(n => `<button type="button" class="chip ${n === testCount ? 'active' : ''}" data-count="${n}">${n} questions</button>`).join('')}
+              </div>
+              <p class="btn-row"><button class="btn btn-grad" id="q-test">Start test</button></p></div>
+            <div class="card"><h3>Match</h3>
+              <p class="small">6 term pairs against the clock. Wrong pair = +1 second.</p>
+              <p class="btn-row"><button class="btn btn-green" id="q-match">Play Match</button></p></div>
+            <div class="card"><h3>Flip cards</h3>
+              <p class="small">Classic flashcards with Know / Still-learning piles.</p>
+              <p class="btn-row"><a class="btn btn-ghost" href="/app/flashcards?mode=flip${chosen ? '&topic=' + encodeURIComponent(chosen) : ''}" data-link>Open flashcards</a></p></div>
+          </div></div>`;
+        zone.querySelectorAll('[data-qtopic]').forEach(ch => ch.onclick = () => {
+          chosen = ch.dataset.qtopic;
+          zone.querySelectorAll('[data-qtopic]').forEach(x => x.classList.toggle('active', x === ch));
+          setPref(d, 'quizTopic', chosen);
         });
-        mountUnderline(el.querySelector('.chips'));
-      }).catch(() => {});
-      const startWith = wrongOnly => {
-        zone.innerHTML = loadingHTML('questions');
-        loadCourseData(course).then(({ core }) => {
-          let pool = core.questions;
-          if (wrongOnly) {
-            const stems = new Set(dueItems(d, course, 'question').map(o => o.text));
-            pool = pool.filter(q => stems.has(q.stem.slice(0, 300)));
-          } else {
-            const topic = ($('#quiz-topics') || {}).dataset ? ($('#quiz-topics').dataset.topic || '') : '';
-            const keyword = ($('#quiz-topics') || {}).dataset ? $('#quiz-topics').dataset.keyword : '';
-            if (topic) pool = pool.filter(q => q.topic === topic);
-            else if (keyword) {
-              const words = keyword.toLowerCase().split(/\W+/).filter(w => w.length > 3);
-              const matched = pool.filter(q => words.some(w =>
-                (q.topic + ' ' + q.stem).toLowerCase().includes(w)));
-              if (matched.length >= 3) pool = matched;
-            }
-          }
-          if (!pool.length) { state = null; draw(); return toast('No questions for that topic yet.', 'error'); }
-          const rank = q => /recall|short|define|state|name|multiple|mcq/i.test(q.type || '') ? 0 : 1;
-          pool = shuffle(pool).sort((a, b) => rank(a) - rank(b));
-          state = { questions: pool.slice(0, 10), idx: 0, score: 0, revealed: false, marked: false, feedback: null };
-          trackActivity(d, 'quiz', 'Quiz — ' + courseLabel(course) +
-            (pool[0] && pool[0].topic ? ' · ' + pool[0].topic : ''), '/app/quizzes', { course: courseKey(course) });
-          draw();
-        }).catch(() => { zone.innerHTML = errorHTML('questions'); });
-      };
-      $('#start-quiz').onclick = () => startWith(false);
-      const wb = $('#start-wrong');
-      if (wb) wb.onclick = () => startWith(true);
-      return;
-    }
-    if (state.idx >= state.questions.length) {
-      const pct = Math.round((state.score / state.questions.length) * 100);
-      zone.innerHTML = `<div class="card center"><h2>${pct >= 70 ? 'Strong work!' : 'Good effort — keep going'}</h2>
-        <div class="rb-demo-score" style="justify-content:center">${rbRingHTML(pct,'Quiz score')}</div>
-        <p style="font-size:20px">You scored <strong style="color:var(--heading)"><span data-rb-num="${state.score}">0</span>/${state.questions.length} (<span data-rb-num="${pct}" data-rb-suffix="%">0%</span>)</strong>
-        and earned ${state.score * 10} XP.</p>
-        <p class="btn-row" style="justify-content:center">
-          <button class="btn btn-green" id="retry">New quiz</button>
-          <a class="btn btn-ghost" href="/app/learn" data-link>Review lessons</a></p></div>`;
-      rbEnhance(zone); zone.querySelectorAll('[data-rb-ring]').forEach(r=>rbSetRing(r,Number(r.dataset.rbRing)||0));
-      if (pct >= 70) rbClickSpark(zone.querySelector('.card'));
-      $('#retry').onclick = () => { state = null; draw(); };
-      return;
-    }
-    const q = state.questions[state.idx];
-    zone.innerHTML = `<div class="card rb-quiz-card ${state.feedback === 'correct' ? 'rb-correct' : state.feedback === 'wrong' ? 'rb-wrong' : ''}">
-      <p class="small">Question ${state.idx + 1} of ${state.questions.length}
-        ${q.topic ? '· <span class="badge">' + esc(q.topic) + '</span>' : ''}
-        ${q.marks ? '· ' + q.marks + ' marks' : ''} · Score ${state.score}</p>
-      <div class="bar"><i style="width:${(state.idx / state.questions.length) * 100}%"></i></div>
-      <h2 style="margin-top:18px">${esc(q.stem)}</h2>
-      ${state.revealed ? `
-        <div class="rb-reveal">
-        ${state.marked ? (state.feedback === 'correct'
-          ? '<p class="rb-feedback rb-feedback-ok"><svg class="rb-check-draw" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg> Correct — nice work.</p>'
-          : '<p class="rb-feedback rb-feedback-no">Not quite — the marking points below are the ones to lock in.</p>') : ''}
-        ${q.markingPoints.length ? `<h3 class="mt">Marking points</h3><ul>${q.markingPoints.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
-        ${q.modelAnswer ? `<h3 class="mt">Model answer</h3><p>${esc(q.modelAnswer)}</p>` : ''}</div>
-        ${state.marked ? `<p class="btn-row mt sticky-actions"><button class="btn btn-grad" id="next-q">
-            ${state.idx === state.questions.length - 1 ? 'See result' : 'Next question'}</button></p>`
-          : `<p class="btn-row mt sticky-actions"><button class="btn btn-ghost rb-grade" id="missed">Missed it</button>
-            <button class="btn btn-green rb-grade" id="got-it">Got it (+10 XP)</button></p>`}`
-      : `<p class="small">Say or write your answer first — then check it against the marking points.</p>
-         <p class="btn-row mt sticky-actions"><button class="btn btn-grad" id="reveal">Reveal marking points</button></p>`}
-    </div>`;
-    const reveal = $('#reveal');
-    if (reveal) reveal.onclick = () => { state.revealed = true; draw(); };
-    const got = $('#got-it'), missed = $('#missed');
-    if (got) got.onclick = () => { state.score++; addXP(d, 10);
-      recordOutcome(d, course, 'question', q.stem, q.topic, true); saveData(d); state.marked = true; state.feedback = 'correct'; draw(); };
-    if (missed) missed.onclick = () => {
-      recordOutcome(d, course, 'question', q.stem, q.topic, false);
-      touchStreak(d); saveData(d); state.marked = true; state.feedback = 'wrong'; draw(); };
-    const next = $('#next-q');
-    if (next) next.onclick = () => {
-      state.idx++; state.revealed = false; state.marked = false; state.feedback = null;
-      if (state.idx >= state.questions.length) {
-        d.quizScores.push({ date: new Date().toISOString().slice(0, 10), score: state.score,
-          total: state.questions.length, pct: Math.round((state.score / state.questions.length) * 100),
-          subject: courseLabel(course) });
-        saveData(d); drawScores();
+        zone.querySelectorAll('[data-count]').forEach(ch => ch.onclick = () => {
+          testCount = Number(ch.dataset.count);
+          zone.querySelectorAll('[data-count]').forEach(x => x.classList.toggle('active', x === ch));
+        });
+        mountUnderline(zone.querySelector('#quiz-topics'));
+        const back = () => { drawHub(); drawScores(); };
+        zone.querySelector('#q-round').onclick = () => mountStudyRound(zone, d, {
+          course, core, pool, topic: chosen || undefined,
+          title: course.subject + (chosen ? ' — ' + chosen : ''),
+          count: 10, includeExam: true, onDone: back, onExit: back });
+        const dueBtn = zone.querySelector('#q-due');
+        if (dueBtn) dueBtn.onclick = () => mountStudyRound(zone, d, {
+          course, core, pool, onlyIds: due.map(i => i.id),
+          title: 'Due today', count: Math.min(15, due.length),
+          includeExam: true, onDone: back, onExit: back });
+        zone.querySelector('#q-test').onclick = () => mountTestMode(zone, d, {
+          course, pool, topic: chosen || undefined, count: testCount,
+          onDone: back, onExit: back });
+        zone.querySelector('#q-match').onclick = () => mountMatchGame(zone, d, {
+          course, pool, topic: chosen || undefined, onDone: back });
+        if (params.get('due') === '1' && due.length) zone.querySelector('#q-due').click();
+        else if (params.get('mode') === 'test') zone.querySelector('#q-test').click();
+        else if (params.get('mode') === 'match') zone.querySelector('#q-match').click();
       }
-      draw();
-    };
-  }
-  draw(); drawScores();
+      drawHub();
+    }).catch(() => { zone.innerHTML = errorHTML('quizzes'); });
+  });
+  drawScores();
 }
+
 
 /* ---------------- friends / leaderboard ---------------- */
 function viewFriends(main, u, d) {
@@ -2655,26 +3984,34 @@ function ensureData(d) {
   if (!('onboarding' in d)) d.onboarding = null;
   if (!('lastActivity' in d)) d.lastActivity = null;
   d.prefs = d.prefs || {};
+  d.starred = d.starred || {};
+  if (!('studySettings' in d)) d.studySettings = null;
+  if (!('dailyQuest' in d)) d.dailyQuest = null;
+  d.matchBest = d.matchBest || {};
+  d.lessonProgress = d.lessonProgress || {};
   return d;
 }
 const itemId = s => { let h = 5381; s = String(s); for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
 /* Spaced schedule: miss -> resurface next session; then correct answers
    push it out 1 day, 3 days, 7 days, 14 days. */
 const SPACED_DAYS = [0, 1, 3, 7, 14];
-function recordOutcome(d, course, kind, text, topic, correct) {
+function recordOutcome(d, course, kind, text, topic, correct, opts) {
   ensureData(d);
-  if (!course || !text) return;
-  const key = courseKey(course) + '|' + kind + '|' + itemId(text);
-  const o = d.outcomes[key] || { course: courseKey(course), courseLabel: courseLabel(course),
+  if (!text) return;
+  const ck = course ? courseKey(course) : 'own-deck';
+  const key = ck + '|' + kind + '|' + itemId(text);
+  const o = d.outcomes[key] || { course: ck,
+    courseLabel: course ? courseLabel(course) : 'Your decks',
     kind, text: String(text).slice(0, 300), topic: topic || '', right: 0, wrong: 0, stage: 0, due: todayStr() };
   if (correct) {
     o.right++;
-    o.stage = Math.min(o.stage + 1, SPACED_DAYS.length - 1);
+    /* typed recall is harder evidence: jump two stages (longer interval) */
+    o.stage = Math.min(o.stage + (opts && opts.typed ? 2 : 1), SPACED_DAYS.length - 1);
     o.due = todayStr(SPACED_DAYS[o.stage]);
   } else {
     o.wrong++;
-    o.stage = 0;
-    o.due = todayStr(); // next session
+    o.stage = Math.max(0, o.stage - 1); // demote one level, re-ask sooner
+    o.due = todayStr(1); // resurface tomorrow (and again this round)
   }
   o.last = todayStr();
   if (topic) o.topic = topic;
@@ -2683,7 +4020,7 @@ function recordOutcome(d, course, kind, text, topic, correct) {
 function dueItems(d, course, kind) {
   ensureData(d);
   return Object.values(d.outcomes).filter(o =>
-    o.wrong > 0 && o.due <= todayStr() &&
+    (o.right + o.wrong) > 0 && o.due <= todayStr() &&
     (!course || o.course === courseKey(course)) &&
     (!kind || o.kind === kind));
 }
@@ -2693,7 +4030,7 @@ function memoryStrength(d, course) {
   if (!items.length) return null;
   const score = items.reduce((n, o) => n + (o.stage / (SPACED_DAYS.length - 1)), 0) / items.length;
   return { pct: Math.round(score * 100), seen: items.length,
-           due: items.filter(o => o.wrong > 0 && o.due <= todayStr()).length };
+           due: items.filter(o => (o.right + o.wrong) > 0 && o.due <= todayStr()).length };
 }
 function touchStreak(d) {
   ensureData(d);

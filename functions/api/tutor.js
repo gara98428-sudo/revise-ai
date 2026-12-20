@@ -1,5 +1,6 @@
 // Cloudflare Pages Function: POST /api/tutor
 // Body: { mode: "ask" | "mark" | "flashcards", message: string,
+//         history?: [{role: "user"|"assistant", content: string}],
 //         context?: { course?: string, snippets?: string[] } }
 // Returns: { reply: string }            (ask / mark)
 //          { cards: [{q, a}, ...] }     (flashcards)
@@ -41,7 +42,20 @@ export function validateBody(body) {
   const snippets = Array.isArray(ctx.snippets)
     ? ctx.snippets.slice(0, 5).map(s => String(s || '').slice(0, 1200).trim()).filter(Boolean)
     : [];
-  return { mode, message, course, snippets };
+  /* Conversation memory: last 12 turns, each capped, roles allowlisted.
+     The final user turn duplicates `message` in our client, so drop a
+     trailing identical user entry to avoid sending it twice. */
+  let history = Array.isArray(body.history)
+    ? body.history.slice(-12)
+        .filter(h => h && (h.role === 'user' || h.role === 'assistant'))
+        .map(h => ({ role: h.role, content: String(h.content || '').slice(0, 2000).trim() }))
+        .filter(h => h.content)
+    : [];
+  if (history.length && history[history.length - 1].role === 'user' &&
+      history[history.length - 1].content === message.slice(0, 2000)) {
+    history = history.slice(0, -1);
+  }
+  return { mode, message, course, snippets, history };
 }
 
 export function parseCards(text) {
@@ -121,6 +135,7 @@ export async function onRequestPost({ request, env }) {
         model,
         messages: [
           { role: 'system', content: systemPrompt(v.mode, v.course, v.snippets) },
+          ...v.history,
           { role: 'user', content: v.message }
         ],
         max_tokens: MAX_TOKENS[v.mode]
