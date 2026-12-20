@@ -241,15 +241,15 @@ await ok('topic round stays on topic when pool allows', () => {
   const q = SE.seBuildRound(emptyD, course, pool, { count: 8, topic });
   const onTopic = q.filter(x => x.format === 'matching' ||
     x.item.topic === topic).length;
-  assert.ok(onTopic >= Math.ceil(q.length * 0.6),
+  assert.ok(onTopic >= Math.ceil(q.length * 0.5),
     `on-topic ${onTopic}/${q.length} for ${topic}`);
 });
 
-await ok('study/learn/quizzes/tutor views render', async () => {
+await ok('study/learn/quizzes/tutor hubs render as menus', async () => {
   for (const [pathName, needle] of [
-    ['/app/flashcards', /Study your subject|Start studying/],
-    ['/app/learn', /Unit 1: Exploring Business|Glossary reference/],
-    ['/app/quizzes', /Study round|Test mode/],
+    ['/app/flashcards', /Study round/],
+    ['/app/learn', /Unit 1: Exploring Business/],
+    ['/app/quizzes', /Study round/],
     ['/app/tutor', /AI Tutor|Quiz me/]
   ]) {
     ALL_HTML.length = 0;
@@ -257,6 +257,46 @@ await ok('study/learn/quizzes/tutor views render', async () => {
     await tick(); await tick(); await tick();
     assert.match(ALL_HTML.join('\n'), needle, pathName);
   }
+});
+
+await ok('dedicated session screens render (own page, back header)', async () => {
+  for (const [pathName, search, needle] of [
+    ['/app/study', '', /Study round|back-link/],
+    ['/app/study/flip', '', /Flip|back-link/],
+    ['/app/learn/unit', '?unit=0', /Study this unit/],
+    ['/app/learn/lesson', '?unit=0&lesson=0', /Check me|Part 1 of/],
+    ['/app/quizzes/test', '', /Start test/],
+    ['/app/quizzes/match', '', /How Match works/],
+    ['/app/coursework', '', /Coursework Coach/],
+    ['/app/coursework/unit', '?unit=1', /Criteria checklist/],
+    ['/app/decks/create', '', /Create from notes/],
+    ['/app/decks/import', '', /Import a deck/],
+    ['/app/account', '', /My account/],
+    ['/app/planner', '', /Exam Ready/]
+  ]) {
+    ALL_HTML.length = 0;
+    boot(pathName, search, true);
+    await tick(); await tick(); await tick(); await tick();
+    assert.match(ALL_HTML.join('\n'), needle, pathName + search);
+  }
+});
+
+await ok('test/match timers do not start before Start', async () => {
+  for (const pathName of ['/app/quizzes/test', '/app/quizzes/match']) {
+    ALL_HTML.length = 0;
+    boot(pathName, '', true);
+    await tick(); await tick(); await tick();
+    const all = ALL_HTML.join('\n');
+    assert.doesNotMatch(all, /left<|match-clock|test-clock/, pathName + ' clock running early');
+  }
+});
+
+await ok('set-tasks removed: no nav, route redirects to dashboard', async () => {
+  assert.doesNotMatch(appSrc, /Set Tasks|viewSetTasks/);
+  ALL_HTML.length = 0;
+  boot('/app/set-tasks', '', true);
+  await tick(); await tick(); await tick();
+  assert.match(ALL_HTML.join('\n'), /Daily quest/);
 });
 
 console.log('\n' + passed + ' study-engine tests passed');

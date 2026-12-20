@@ -1106,3 +1106,92 @@ details.card summary{cursor:pointer;min-height:44px;display:flex;align-items:cen
 @media (prefers-reduced-motion: reduce){
   .se-shake{animation:none}
 }
+
+/* ================================================================
+   Inside-app premium rebuild (20 Dec 2026): calm clean surfaces,
+   one accent, hairline borders, generous spacing. No aurora/glow/
+   spotlight inside the app. Dedicated session screens.
+   ================================================================ */
+.app-shell{background:var(--bg)}
+.app-shell .card{background:var(--card);border:1px solid var(--border);
+  border-radius:20px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+.app-shell .continue-card{border:1px solid var(--border);overflow:visible}
+.app-shell .continue-card::before{display:none}
+.app-shell .main{max-width:880px}
+.app-shell .main h1{font-size:clamp(26px,4.5vw,34px);letter-spacing:-.02em;line-height:1.15}
+.app-shell .lede{color:var(--muted-fg);font-size:16px;line-height:1.55;max-width:62ch}
+.app-shell .btn-grad,.app-shell .btn-green{box-shadow:none}
+.app-shell .side{background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}
+.app-shell .app-top{background:transparent;border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.app-shell .bottom-nav{background:var(--card);border:1px solid var(--border);
+  box-shadow:0 8px 24px -12px rgba(16,24,40,.18);backdrop-filter:none;-webkit-backdrop-filter:none}
+.app-shell .picker-card{box-shadow:none}
+.app-shell .stats .stat{box-shadow:none}
+.app-shell .rb-dash-progress{box-shadow:none}
+.app-shell .option{box-shadow:none}
+.app-shell .option:hover{transform:none;border-color:var(--primary)}
+.app-shell .option.right{box-shadow:0 0 0 1px var(--primary)}
+/* page transition between views */
+@keyframes page-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.page-in{animation:page-in .32s cubic-bezier(.22,.61,.21,1)}
+/* dedicated session screens: one thing on screen */
+.app-shell.is-session .side,.app-shell.is-session .bottom-nav,
+.app-shell.is-session .app-top{display:none}
+.app-shell.is-session{grid-template-columns:1fr}
+.app-shell.is-session .main{max-width:720px;padding-top:28px;padding-bottom:56px}
+.screen-head{margin-bottom:20px}
+.back-link{display:inline-flex;align-items:center;min-height:44px;font-weight:700;
+  color:var(--primary);text-decoration:none;margin-bottom:6px}
+.back-link:hover{text-decoration:underline}
+.screen-head h1{margin:0 0 6px}
+.screen-sub{color:var(--muted-fg);margin:0;font-size:15px;line-height:1.5}
+.start-card{padding:26px}
+.start-rules{margin:12px 0;padding-left:20px;line-height:1.7;color:var(--body)}
+.steps{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 18px}
+.step{font-size:13px;font-weight:700;padding:6px 12px;border-radius:999px;
+  background:var(--muted);color:var(--muted-fg)}
+.step.on{background:var(--primary);color:var(--primary-fg)}
+.preview-row{align-items:flex-start}
+.field-msg{color:#d92d20;font-size:14px;min-height:0;margin:6px 0 0}
+.field-msg:empty{display:none}
+/* hub mode cards + unit rows */
+.mode-grid{display:grid;grid-template-columns:1fr;gap:12px}
+@media(min-width:640px){.mode-grid{grid-template-columns:1fr 1fr}}
+.mode-card{display:flex;flex-direction:column;gap:5px;padding:20px;border-radius:18px;
+  border:1px solid var(--border);background:var(--card);text-decoration:none;
+  transition:border-color .2s,background .2s}
+.mode-card strong{color:var(--heading);font-size:17px}
+.mode-card span{color:var(--muted-fg);font-size:14px;line-height:1.5}
+.mode-card:hover{border-color:var(--primary)}
+.mode-card.primary{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 6%,var(--card))}
+.unit-list{display:flex;flex-direction:column;gap:10px}
+.unit-row{display:flex;align-items:center;gap:16px;padding:16px 18px;border-radius:18px;
+  border:1px solid var(--border);background:var(--card);text-decoration:none;
+  transition:border-color .2s}
+.unit-row:hover{border-color:var(--primary)}
+.unit-meta{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
+.unit-meta strong{color:var(--heading);font-size:16px}
+.unit-go{color:var(--muted-fg);font-size:24px;line-height:1}
+.unit-ring .rb-ring-wrap{width:52px;height:52px}
+.unit-ring .rb-ring{width:52px;height:52px}
+.unit-ring .rb-ring-num{font-size:13px}
+.lesson-num{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  width:40px;height:40px;border-radius:50%;background:var(--muted);
+  color:var(--heading);font-weight:800;font-size:15px}
+.unit-bar{display:block;margin-top:6px;max-width:280px}
+.reference-card summary{min-height:44px}
+/* lesson + session polish */
+.lesson-card{padding:28px 24px}
+.se-round{padding:26px 24px}
+.se-prompt{letter-spacing:-.01em}
+.crit-row input[type="checkbox"]{width:22px;height:22px;min-height:22px;margin-right:10px;vertical-align:-4px}
+.badge.grade-p{background:var(--muted);color:var(--heading)}
+.badge.grade-m{background:rgba(245,158,11,.16);color:#b45309}
+.badge.grade-d{background:color-mix(in srgb,var(--primary) 14%,transparent);color:var(--primary)}
+html[data-theme="dark"] .badge.grade-m{color:#fbbf24}
+.feedback-card{border:1px solid var(--border)}
+.feedback-card p{line-height:1.65}
+@media (prefers-reduced-motion: reduce){
+  .page-in{animation:none}
+  .mode-card,.unit-row{transition:none}
+}

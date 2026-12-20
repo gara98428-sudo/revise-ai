@@ -1499,7 +1499,7 @@ function mountSearch(root, d) {
       results.querySelectorAll('[data-topic]').forEach(b => b.onclick = () => {
         try { localStorage.setItem('reviseai_practise', JSON.stringify(
           { course: courseKey(cur), topic: b.dataset.topic })); } catch (e) {}
-        go('/app/quizzes');
+        go('/app/study?topic=' + encodeURIComponent(b.dataset.topic));
       });
     }).catch(() => {});
   }
@@ -1527,7 +1527,7 @@ const NAV = [
   ['/app', RB_NAV_ICONS.home, 'Dashboard'], ['/app/planner', RB_NAV_ICONS.target, 'Exam Ready'],
   ['/app/flashcards', RB_NAV_ICONS.layers, 'Study'], ['/app/learn', RB_NAV_ICONS.book, 'Learn'],
   ['/app/tutor', RB_NAV_ICONS.sparkle, 'AI Tutor'], ['/app/quizzes', RB_NAV_ICONS.help, 'Quizzes'],
-  ['/app/coursework', RB_NAV_ICONS.pen, 'Coursework Coach'], ['/app/set-tasks', RB_NAV_ICONS.clock, 'Set Tasks'],
+  ['/app/coursework', RB_NAV_ICONS.pen, 'Coursework Coach'],
   ['/app/friends', RB_NAV_ICONS.trophy, 'Friends']
 ];
 const BOTTOM_NAV = [
@@ -1536,18 +1536,31 @@ const BOTTOM_NAV = [
 ];
 const MORE_NAV = [
   ['/app/planner', RB_NAV_ICONS.target, 'Exam Ready planner'], ['/app/tutor', RB_NAV_ICONS.sparkle, 'AI Tutor'],
-  ['/app/coursework', RB_NAV_ICONS.pen, 'Coursework Coach'], ['/app/set-tasks', RB_NAV_ICONS.clock, 'Set Tasks'],
+  ['/app/coursework', RB_NAV_ICONS.pen, 'Coursework Coach'],
   ['/app/friends', RB_NAV_ICONS.trophy, 'Friends'], ['/app/account', RB_NAV_ICONS.user, 'Account']
 ];
+const SESSION_ROUTES = ['/app/study', '/app/study/flip', '/app/learn/unit',
+  '/app/learn/lesson', '/app/quizzes/test', '/app/quizzes/match',
+  '/app/coursework/unit', '/app/decks/create', '/app/decks/import'];
+function navActive(path, href) {
+  if (href === '/app') return path === '/app';
+  if (href === '/app/flashcards') return path === href || path.startsWith('/app/study') || path.startsWith('/app/decks');
+  if (href === '/app/learn') return path === href || path.startsWith('/app/learn/');
+  if (href === '/app/quizzes') return path === href || path.startsWith('/app/quizzes/');
+  if (href === '/app/coursework') return path === href || path.startsWith('/app/coursework/');
+  return path === href;
+}
 function viewApp(path) {
   const u = currentUser();
   const d = data();
   ensureData(d);
+  if (path === '/app/set-tasks') { history.replaceState({}, '', '/app'); path = '/app'; }
+  const session = SESSION_ROUTES.includes(path);
   const links = NAV.map(n =>
-    `<a href="${n[0]}" data-link class="${path === n[0] ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('');
-  const inMore = MORE_NAV.some(n => n[0] === path);
+    `<a href="${n[0]}" data-link class="${navActive(path, n[0]) ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('');
+  const inMore = MORE_NAV.some(n => navActive(path, n[0]));
   app.innerHTML = `
-  <div class="app-shell">
+  <div class="app-shell${session ? ' is-session' : ''}">
     <aside class="side">${logo()}<nav>${links}
       <a href="/app/account" data-link class="${path === '/app/account' ? 'active' : ''}"><span>${RB_NAV_ICONS.user}</span>Account</a></nav>
       <div class="who"><a href="/app/account" data-link style="padding:0"><strong style="color:var(--heading)">${esc(u.name)}</strong></a><br>${esc(u.email)}
@@ -1562,10 +1575,10 @@ function viewApp(path) {
           <div class="search-results" id="search-results"></div>
         </div>
       </header>
-      <main class="main" id="main"></main>
+      <main class="main page-in" id="main"></main>
     </div>
     <nav class="bottom-nav" aria-label="Main" data-effect="GlassSurface GooeyNav">${BOTTOM_NAV.map(n =>
-      `<a href="${n[0]}" data-link class="${path === n[0] ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
+      `<a href="${n[0]}" data-link class="${navActive(path, n[0]) ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
       <button type="button" class="more-btn ${inMore ? 'active' : ''}" id="more-btn" aria-haspopup="true" aria-expanded="false">
         <span>${RB_NAV_ICONS.menu}</span>More</button>
     </nav>
@@ -1605,14 +1618,23 @@ function viewApp(path) {
   const lo2 = $('#logout-more');
   if (lo2) lo2.onclick = logout;
   const main = $('#main');
+  window.scrollTo(0, 0);
   if (path === '/app') return viewDashboard(main, u, d);
   if (path === '/app/planner') return viewPlanner(main, d);
   if (path === '/app/flashcards') return viewFlashcards(main, d);
+  if (path === '/app/study') return viewStudySession(main, d, false);
+  if (path === '/app/study/flip') return viewStudySession(main, d, true);
+  if (path === '/app/decks/create') return viewDeckCreate(main, d);
+  if (path === '/app/decks/import') return viewDeckImport(main, d);
   if (path === '/app/learn') return viewLearn(main, d);
+  if (path === '/app/learn/unit') return viewLearnUnit(main, d);
+  if (path === '/app/learn/lesson') return viewLearnLesson(main, d);
   if (path === '/app/tutor') return viewTutor(main, d);
   if (path === '/app/quizzes') return viewQuizzes(main, d);
+  if (path === '/app/quizzes/test') return viewTestPage(main, d);
+  if (path === '/app/quizzes/match') return viewMatchPage(main, d);
   if (path === '/app/coursework') return viewCoursework(main, d);
-  if (path === '/app/set-tasks') return viewSetTasks(main, d);
+  if (path === '/app/coursework/unit') return viewCourseworkUnit(main, d);
   if (path === '/app/friends') return viewFriends(main, u, d);
   if (path === '/app/account') return viewAccount(main, u, d);
   main.innerHTML = '<h1>Not found</h1><p><a href="/app" data-link>Back to dashboard</a></p>';
@@ -1624,6 +1646,21 @@ async function logout() {
   go('/');
 }
 function head(title, lede) { return `<h1>${title}</h1><p class="lede">${lede}</p>`; }
+/* Dedicated screen header: back, title, quiet subtitle. Every session
+   (study/lesson/test/match/coursework unit/create/import) is its own
+   clean page — never a block appended under a hub. */
+function screenHead(backHref, backLabel, title, sub) {
+  return `<div class="screen-head">
+    <a class="back-link" href="${backHref}" data-link aria-label="Back to ${esc(backLabel)}">← ${esc(backLabel)}</a>
+    <h1>${esc(title)}</h1>${sub ? `<p class="screen-sub">${esc(sub)}</p>` : ''}</div>`;
+}
+function withCurrentCourse(d, main, what, fn) {
+  main.innerHTML = loadingHTML(what);
+  loadCatalog().then(catalog => {
+    const course = currentCourse(d, catalog);
+    return loadCourseData(course).then(({ core, overlay }) => fn(course, core, overlay));
+  }).catch(() => { main.innerHTML = errorHTML(what); });
+}
 
 function viewDashboard(main, u, d) {
   const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Today'];
@@ -1642,17 +1679,15 @@ function viewDashboard(main, u, d) {
   const dueCount = dueList.length;
   const dailyDone = seDailyCount(d), dailyTarget = seDailyTarget(d);
   const jumpHref = (() => {
-    if (!la) return '/app/flashcards?autostart=1';
+    if (!la) return '/app/study';
     const meta = la.meta || {};
-    if (la.path === '/app/flashcards' || la.type === 'study' || la.type === 'deck') {
-      return '/app/flashcards?autostart=1' +
-        (meta.topic ? '&topic=' + encodeURIComponent(meta.topic) : '') +
-        (meta.mode === 'flip' ? '&mode=flip' : '');
-    }
-    if (la.path === '/app/quizzes') {
-      return '/app/quizzes' + (meta.topic ? '?topic=' + encodeURIComponent(meta.topic) : '');
-    }
-    return la.path || '/app/flashcards?autostart=1';
+    const topicQ = meta.topic ? '?topic=' + encodeURIComponent(meta.topic) : '';
+    if (la.type === 'lesson' && meta.topic) return '/app/learn';
+    if (la.type === 'coursework') return '/app/coursework';
+    if (meta.mode === 'flip') return '/app/study/flip' + topicQ;
+    if (meta.mode === 'test') return '/app/quizzes/test' + topicQ;
+    if (meta.mode === 'match') return '/app/quizzes/match' + topicQ;
+    return '/app/study' + topicQ;
   })();
   main.innerHTML = `
     ${head('Hey, ' + esc(u.name.split(' ')[0]), 'Here is your revision at a glance. Keep the streak alive.')}
@@ -1664,8 +1699,8 @@ function viewDashboard(main, u, d) {
       <p class="btn-row">
         <a class="btn btn-grad btn-lg" href="${esc(jumpHref)}" data-link>${la ? 'Continue studying' : 'Start studying'}</a>
         <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Lessons</a>
-        <a class="btn btn-ghost btn-sm" href="/app/quizzes?mode=test" data-link>Test mode</a>
-        <a class="btn btn-ghost btn-sm" href="/app/quizzes?mode=match" data-link>Match</a>
+        <a class="btn btn-ghost btn-sm" href="/app/quizzes/test" data-link>Test mode</a>
+        <a class="btn btn-ghost btn-sm" href="/app/quizzes/match" data-link>Match</a>
       </p>
       <div class="se-daily">
         <p class="small"><strong style="color:var(--heading)">Daily quest:</strong>
@@ -1673,7 +1708,7 @@ function viewDashboard(main, u, d) {
           ${dailyDone >= dailyTarget ? '· done for today 🎉' : ''}
           ${dueCount ? '· <strong style="color:var(--heading)">' + dueCount + ' due today</strong> across your subjects' : ''}</p>
         <div class="bar"><i style="width:${Math.min(100, dailyDone / dailyTarget * 100)}%"></i></div>
-        ${dueCount ? '<p class="btn-row mt"><a class="btn btn-green btn-sm" href="/app/quizzes?due=1" data-link>Review due items</a></p>' : ''}
+        ${dueCount ? '<p class="btn-row mt"><a class="btn btn-green btn-sm" href="/app/study?due=1" data-link>Review due items</a></p>' : ''}
       </div>
     </div>
     <div class="card mt"><h2>Your subject path</h2><div id="subject-path">${loadingHTML('your subject path')}</div></div>
@@ -1709,7 +1744,6 @@ function viewDashboard(main, u, d) {
     <p class="mt btn-row"><a class="btn btn-ghost btn-sm" href="/app/account" data-link>My account</a>
     <button class="btn btn-ghost btn-sm" id="logout2">Log out</button> ${themeBtn()}</p>`;
   $('#logout2').onclick = logout;
-  rbSpotlight(main);
   animateCount(main.querySelector('[data-count-key="streak"]'), d.streak);
   animateCount(main.querySelector('[data-count-key="xp"]'), d.xp);
   /* streak repair + readiness (real data, honest empty state) */
@@ -1737,13 +1771,13 @@ function viewDashboard(main, u, d) {
       const pathEl = $('#subject-path');
       if (pathEl) {
         pathEl.innerHTML = `<p class="small">${esc(courseLabel(course))} · mastery ${seMastery(d, course, pool)}%</p>` +
-          core.topics.map(t => {
+          core.topics.map((t, ti) => {
             const m = seMastery(d, course, pool.filter(i => i.topic === t.title));
             return `<div class="row se-path-row"><span class="se-path-ring">${rbRingHTML(m, esc(t.title) + ' mastery')}</span>
               <span style="flex:1"><strong style="color:var(--heading)">${esc(t.title)}</strong><br>
               <span class="small">${m}% mastery · ${t.subtopics.length} lessons</span></span>
-              <span class="btn-row"><a class="btn btn-green btn-sm" href="/app/flashcards?autostart=1&topic=${encodeURIComponent(t.title)}" data-link>Study</a>
-              <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Lessons</a>
+              <span class="btn-row"><a class="btn btn-green btn-sm" href="/app/study?topic=${encodeURIComponent(t.title)}" data-link>Study</a>
+              <a class="btn btn-ghost btn-sm" href="/app/learn/unit?unit=${ti}" data-link>Lessons</a>
               ${course.level === 'BTEC' ? '<a class="btn btn-ghost btn-sm" href="/app/coursework" data-link>Coursework</a>' : ''}</span></div>`;
           }).join('');
         pathEl.querySelectorAll('[data-rb-ring]').forEach(r => rbSetRing(r, Number(r.dataset.rbRing) || 0));
@@ -1761,11 +1795,11 @@ function viewDashboard(main, u, d) {
       rbSetRing(main.querySelector('.rb-dash-ring [data-rb-ring]'),rbAvg);
       const rbLbl=$('#rb-ready-label'); if(rbLbl) rbLbl.textContent='Average across '+scored.length+' scored units in '+courseLabel(course)+'. Weakest units first, below.';
       el.innerHTML = `<p class="small">${esc(courseLabel(course))}${ms ? ' · Memory Strength ' + ms.pct + '%' : ''}
-        ${ms && ms.due ? ' · <a href="/app/quizzes?due=1" data-link>' + ms.due + ' due today</a>' : ''}</p>` +
+        ${ms && ms.due ? ' · <a href="/app/study?due=1" data-link>' + ms.due + ' due today</a>' : ''}</p>` +
         scored.slice(0, 6).map(r => `<div class="row"><span><strong style="color:var(--heading)">${esc(r.title)}</strong><br>
           <span class="small">${r.subDone}/${r.subTotal} lessons${r.attempts ? ' · ' + r.attempts + ' answers' : ''}</span></span>
           <span><span class="badge badge-pop ${r.pct < 40 ? 'red' : r.pct < 70 ? 'amber' : ''}" data-rb-num="${r.pct}" data-rb-suffix="%">0%</span>
-          <a class="btn btn-green btn-sm" href="/app/flashcards?autostart=1&topic=${encodeURIComponent(r.title)}" data-link>Study</a></span></div>
+          <a class="btn btn-green btn-sm" href="/app/study?topic=${encodeURIComponent(r.title)}" data-link>Study</a></span></div>
           <div class="bar"><i style="width:${r.pct}%"></i></div>`).join('');
     });
   }).catch(() => { const el = $('#readiness'); if (el) el.innerHTML = errorHTML('readiness'); });
@@ -1814,7 +1848,7 @@ function viewPlanner(main, d) {
           <div class="row swipe-front"><span><input type="checkbox" class="toggle-check" data-done="${xi}:${si}" ${s.done ? 'checked' : ''}
             style="width:auto;margin-right:9px" aria-label="Mark session done"><strong style="color:var(--heading)">${esc(s.topic)}</strong>
             <br><span class="small">${esc(s.when)} · ${s.mins} mins</span></span>
-            <span class="row-tools">${s.done ? '<span class="badge">Done +20 XP</span>' : ''}
+            <span class="row-tools"><a class="btn btn-green btn-sm" href="/app/study?topic=${encodeURIComponent(s.topic)}" data-link>Study</a>${s.done ? '<span class="badge">Done +20 XP</span>' : ''}
             <button type="button" class="mini-btn" data-move-session="${xi}:${si}:-1" aria-label="Move session up" ${si === 0 ? 'disabled' : ''}>↑</button>
             <button type="button" class="mini-btn" data-move-session="${xi}:${si}:1" aria-label="Move session down" ${si === x.plan.length - 1 ? 'disabled' : ''}>↓</button>
             <button type="button" class="mini-btn drag-handle" aria-label="Drag to reorder session" title="Drag to reorder">⠿</button>
@@ -3229,39 +3263,329 @@ function cardsFromNotes(notes) {
   });
   return cards.slice(0, 60);
 }
+/* ---------------- dedicated session screens ----------------
+   Each session is its own clean page (own route, back header, scroll
+   top). Hubs only navigate here; nothing renders under a picker. */
+function viewStudySession(main, d, flip) {
+  ensureData(d);
+  const params = new URLSearchParams(location.search);
+  const topic = params.get('topic') || '';
+  const deckIdx = params.get('deck');
+  const back = () => go('/app/flashcards');
+  if (deckIdx !== null && d.decks[Number(deckIdx)]) {
+    const deck = d.decks[Number(deckIdx)];
+    const items = seDeckItems(deck);
+    main.innerHTML = screenHead('/app/flashcards', 'Study', deck.title,
+      flip ? 'Flip each card, then grade yourself honestly.' : 'Mixed questions from your deck. Misses come back.') +
+      '<div id="session-zone"></div>';
+    const zone = $('#session-zone');
+    if (flip) {
+      mountFlipCards(zone, d, { course: null, title: deck.title, deck, pool: items,
+        cards: deck.cards.map((c, i) => ({ front: c.q, back: c.a, item: items[i], cardIndex: i, starred: !!c.starred })),
+        onDone: back, onExit: back });
+    } else {
+      mountStudyRound(zone, d, { course: null, pool: items, title: deck.title,
+        count: 10, onDone: back, onExit: back });
+    }
+    return;
+  }
+  main.innerHTML = screenHead('/app/flashcards', 'Study',
+    flip ? 'Flip cards' : 'Study round', 'Loading your subject…') +
+    '<div id="session-zone">' + loadingHTML('your study session') + '</div>';
+  loadCatalog().then(catalog => {
+    const course = currentCourse(d, catalog);
+    return loadCourseData(course).then(({ core }) => {
+      const zone = $('#session-zone'); if (!zone) return;
+      const pool = seBuildItems(core);
+      const title = course.subject + (topic ? ' — ' + topic : '');
+      const headEl = main.querySelector('.screen-head');
+      if (headEl) headEl.outerHTML = screenHead('/app/flashcards', 'Study', title,
+        flip ? 'Flip each card, then grade yourself honestly. Still-learning cards come back.'
+             : 'One question at a time. Misses return later in the round, then resurface over days.');
+      const z2 = $('#session-zone');
+      if (flip) {
+        const items = pool.filter(i => (i.kind === 'term' || i.kind === 'flashcard') &&
+          (!topic || i.topic === topic));
+        if (!items.length) { z2.innerHTML = '<div class="card empty"><p>No cards for that topic yet.</p></div>'; return; }
+        mountFlipCards(z2, d, { course, pool, title, topic,
+          cards: shuffle(items).slice(0, 30).map(i => ({
+            front: i.kind === 'term' ? i.term : i.prompt,
+            back: i.kind === 'term' ? i.definition : i.answer, item: i })),
+          onDone: back, onExit: back });
+        return;
+      }
+      let onlyIds = null, roundTitle = title;
+      if (params.get('due') === '1') {
+        const due = pool.filter(i => seIsDue(d, course, i));
+        if (due.length) { onlyIds = due.map(i => i.id); roundTitle = 'Due today — ' + course.subject; }
+      } else if (params.get('starred') === '1') {
+        const starred = pool.filter(i => seIsStarred(d, course, i) && (!topic || i.topic === topic));
+        if (!starred.length) {
+          z2.innerHTML = '<div class="card empty"><p>No starred items yet — tap ☆ during a round to star one.</p>' +
+            '<p class="btn-row mt"><a class="btn btn-grad" href="/app/study" data-link>Start a round</a></p></div>';
+          return;
+        }
+        onlyIds = starred.map(i => i.id); roundTitle = 'Starred — ' + course.subject;
+      }
+      mountStudyRound(z2, d, { course, core, pool, topic: topic || undefined,
+        title: roundTitle, count: onlyIds ? Math.min(15, onlyIds.length) : 10,
+        onlyIds, includeExam: true, onDone: back, onExit: back });
+    });
+  }).catch(() => { const z = $('#session-zone'); if (z) z.innerHTML = errorHTML('your study session'); });
+}
+
+function viewTestPage(main, d) {
+  ensureData(d);
+  const params = new URLSearchParams(location.search);
+  main.innerHTML = screenHead('/app/quizzes', 'Quizzes', 'Test mode',
+    'Timed exam questions, marked against the real marking points.') +
+    '<div id="session-zone">' + loadingHTML('test mode') + '</div>';
+  loadCatalog().then(catalog => {
+    const course = currentCourse(d, catalog);
+    return loadCourseData(course).then(({ core }) => {
+      const zone = $('#session-zone'); if (!zone) return;
+      const pool = seBuildItems(core);
+      const topics = core.topics.map(t => t.title);
+      let chosen = topics.includes(params.get('topic')) ? params.get('topic') : '';
+      let count = 10;
+      function drawStart() {
+        const qs = pool.filter(i => i.kind === 'question' && (!chosen || i.topic === chosen));
+        const usable = qs.length >= 3 ? qs : pool.filter(i => i.kind === 'question');
+        const estMarks = usable.slice(0, count).reduce((n, q) => n + (q.marks || 2), 0);
+        zone.innerHTML = `<div class="card start-card">
+          <h2>${esc(courseLabel(course))}</h2>
+          <p>Write each answer like you would in the exam, reveal the marking
+          points, then mark yourself honestly. The timer starts when you press
+          Start — about one minute per mark.</p>
+          <label>Topic / unit</label>
+          <div class="chips" id="test-topics">
+            <button type="button" class="chip ${!chosen ? 'active' : ''}" data-ttopic="">All topics</button>
+            ${topics.map(t => `<button type="button" class="chip ${t === chosen ? 'active' : ''}" data-ttopic="${esc(t)}">${esc(t)}</button>`).join('')}
+          </div>
+          <label>Questions</label>
+          <div class="chips" id="test-counts">
+            ${[5, 10, 15].map(n => `<button type="button" class="chip ${n === count ? 'active' : ''}" data-tcount="${n}">${n} questions</button>`).join('')}
+          </div>
+          <p class="small mt">${Math.min(count, usable.length)} questions · roughly ${estMarks} marks · about ${Math.max(5, estMarks)} minutes once you start.</p>
+          <p class="btn-row mt sticky-actions"><button class="btn btn-grad btn-lg" id="test-start" ${usable.length ? '' : 'disabled'}>Start test</button></p>
+          ${usable.length ? '' : '<p class="small">No exam questions for this subject yet.</p>'}
+        </div>`;
+        zone.querySelectorAll('[data-ttopic]').forEach(ch => ch.onclick = () => { chosen = ch.dataset.ttopic; drawStart(); });
+        zone.querySelectorAll('[data-tcount]').forEach(ch => ch.onclick = () => { count = Number(ch.dataset.tcount); drawStart(); });
+        zone.querySelector('#test-start').onclick = () => {
+          mountTestMode(zone, d, { course, pool, topic: chosen || undefined, count,
+            onDone: () => go('/app/quizzes'), onExit: () => go('/app/quizzes') });
+          window.scrollTo(0, 0);
+        };
+      }
+      drawStart();
+    });
+  }).catch(() => { const z = $('#session-zone'); if (z) z.innerHTML = errorHTML('test mode'); });
+}
+
+function viewMatchPage(main, d) {
+  ensureData(d);
+  const params = new URLSearchParams(location.search);
+  const topic = params.get('topic') || '';
+  main.innerHTML = screenHead('/app/quizzes', 'Quizzes', 'Match',
+    'Six terms, six meanings. Pair them all as fast as you can.') +
+    '<div id="session-zone">' + loadingHTML('match') + '</div>';
+  loadCatalog().then(catalog => {
+    const course = currentCourse(d, catalog);
+    return loadCourseData(course).then(({ core }) => {
+      const zone = $('#session-zone'); if (!zone) return;
+      const pool = seBuildItems(core);
+      const best = d.matchBest && d.matchBest[courseKey(course)];
+      zone.innerHTML = `<div class="card start-card">
+        <h2>How Match works</h2>
+        <ul class="start-rules">
+          <li>Tap a term on the left, then tap its meaning on the right.</li>
+          <li>Correct pairs lock in. A wrong pair adds <strong>+1 second</strong> to your time.</li>
+          <li>The clock starts when you press Start — not before.</li>
+          <li>Finish all 6 pairs for XP${best ? ' and to beat your best of <strong>' + (best / 1000).toFixed(1) + 's</strong>' : ''}.</li>
+        </ul>
+        <p class="small">${esc(courseLabel(course))}${topic ? ' · ' + esc(topic) : ''}</p>
+        <p class="btn-row mt sticky-actions"><button class="btn btn-grad btn-lg" id="match-start">Start Match</button></p>
+      </div>`;
+      zone.querySelector('#match-start').onclick = () => {
+        mountMatchGame(zone, d, { course, pool, topic: topic || undefined,
+          onDone: () => go('/app/quizzes') });
+        window.scrollTo(0, 0);
+      };
+    });
+  }).catch(() => { const z = $('#session-zone'); if (z) z.innerHTML = errorHTML('match'); });
+}
+
+/* Create-from-notes and Import: dedicated pages, step -> preview -> save. */
+function deckPreviewHTML(cards) {
+  return cards.map((c, i) => `<div class="row preview-row"><span>
+    <strong style="color:var(--heading)">${esc(c.q)}</strong><br>
+    <span class="small">${esc(c.a)}</span></span>
+    <button type="button" class="mini-btn" data-drop-card="${i}" aria-label="Remove card ${i + 1}">✕</button></div>`).join('');
+}
+function wireDeckPreview(zone, cards, redraw) {
+  zone.querySelectorAll('[data-drop-card]').forEach(b => b.onclick = () => {
+    cards.splice(Number(b.dataset.dropCard), 1); redraw();
+  });
+}
+function viewDeckCreate(main, d) {
+  ensureData(d);
+  let cards = null, aiUsed = false;
+  main.innerHTML = screenHead('/app/flashcards', 'Study', 'Create from notes',
+    'Paste your notes, preview the cards, then save the deck.') + `
+    <div class="card start-card">
+      <p class="steps"><span class="step on">1 · Notes</span><span class="step">2 · Preview</span><span class="step">3 · Save</span></p>
+      <form id="deck-form" novalidate>
+        <label for="d-title">Deck title</label>
+        <input id="d-title" placeholder="e.g. Biology — Photosynthesis">
+        <p class="field-msg" id="err-d-title" role="alert"></p>
+        <label for="d-notes">Your notes</label>
+        <textarea id="d-notes" style="min-height:180px" placeholder="One fact per line works best, e.g.&#10;Mitochondria: releases energy in respiration&#10;Chlorophyll: green pigment that absorbs light"></textarea>
+        <p class="field-msg" id="err-d-notes" role="alert"></p>
+        <p class="btn-row mt sticky-actions"><button class="btn btn-grad btn-lg" type="submit">Generate cards</button></p>
+        <p class="small">AI generation when available; otherwise local rules from your notes. You preview and edit before anything is saved.</p>
+      </form>
+      <div id="deck-preview" class="mt"></div>
+    </div>`;
+  function drawPreview() {
+    const zone = $('#deck-preview');
+    if (!cards || !cards.length) {
+      zone.innerHTML = cards ? '<p class="small">No cards left — generate again from your notes.</p>' : '';
+      return;
+    }
+    zone.innerHTML = `<h2>Preview — ${cards.length} cards${aiUsed ? ' (AI)' : ''}</h2>
+      <p class="small">Remove anything wrong, then save. The deck joins the same Study engine as your subjects.</p>
+      ${deckPreviewHTML(cards)}
+      <p class="btn-row mt sticky-actions"><button class="btn btn-grad btn-lg" id="deck-save">Save deck</button>
+      <button class="btn btn-ghost" id="deck-regen">Regenerate</button></p>`;
+    wireDeckPreview(zone, cards, drawPreview);
+    zone.querySelector('#deck-regen').onclick = () => $('#deck-form').requestSubmit();
+    zone.querySelector('#deck-save').onclick = () => {
+      const title = $('#d-title').value.trim();
+      if (!title) { $('#err-d-title').textContent = 'Give the deck a title first.'; $('#d-title').focus(); return; }
+      d.decks.unshift({ id: 'd' + Date.now(), title, cards: cards.slice() });
+      saveData(d);
+      toast('Deck saved with ' + cards.length + ' cards.', 'success');
+      go('/app/flashcards');
+    };
+  }
+  $('#deck-form').onsubmit = async e => {
+    e.preventDefault();
+    const notes = $('#d-notes').value;
+    const title = $('#d-title').value.trim();
+    $('#err-d-title').textContent = title ? '' : 'Give the deck a title.';
+    $('#err-d-notes').textContent = notes.trim().length >= 20 ? '' : 'Add a few lines of notes — one fact per line works best.';
+    if (!title || notes.trim().length < 20) return;
+    const btn = e.target.querySelector('button[type="submit"]');
+    btnBusy(btn, 'Generating…');
+    cards = null; aiUsed = false;
+    try {
+      const r = await fetch('/api/tutor', { method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode: 'flashcards', message: notes.slice(0, 20000), context: { course: '' } }) });
+      const j = await r.json().catch(() => null);
+      if (r.ok && j && Array.isArray(j.cards) && j.cards.length) {
+        cards = j.cards.map(c => ({ q: String(c.q), a: String(c.a), known: null }));
+        aiUsed = true;
+      }
+    } catch (err) { /* local rules below */ }
+    if (!cards) cards = cardsFromNotes(notes);
+    btnReset(btn);
+    if (!cards.length) {
+      $('#err-d-notes').textContent = 'Could not make cards from that — try one fact per line, like “Term: definition”.';
+      return;
+    }
+    drawPreview();
+    $('#deck-preview').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
+  };
+}
+function parseImportText(text) {
+  return String(text || '').split(/\r?\n/).map(line => {
+    const sep = line.includes('\t') ? '\t' : ',';
+    const i = line.indexOf(sep);
+    if (i < 1) return null;
+    const q = line.slice(0, i).replace(/^"|"$/g, '').trim();
+    const a = line.slice(i + 1).replace(/^"|"$/g, '').trim();
+    return q && a ? { q, a, known: null } : null;
+  }).filter(Boolean);
+}
+function viewDeckImport(main, d) {
+  ensureData(d);
+  let cards = null;
+  main.innerHTML = screenHead('/app/flashcards', 'Study', 'Import a deck',
+    'Bring cards from Quizlet, Anki or a spreadsheet — preview first, then save.') + `
+    <div class="card start-card">
+      <p class="steps"><span class="step on">1 · File or paste</span><span class="step">2 · Preview</span><span class="step">3 · Save</span></p>
+      <label for="csv-title">Deck title</label>
+      <input id="csv-title" placeholder="Imported deck">
+      <label for="csv-file">CSV / text file</label>
+      <input id="csv-file" type="file" accept=".csv,.txt,.tsv,text/csv,text/plain">
+      <p class="small">One card per line: <strong style="color:var(--heading)">question,answer</strong> — or tab-separated, which is how Quizlet and Anki export.</p>
+      <label for="csv-paste">…or paste rows here</label>
+      <textarea id="csv-paste" style="min-height:140px" placeholder="Mitochondria,Releases energy in respiration&#10;Chlorophyll,Green pigment that absorbs light"></textarea>
+      <p class="field-msg" id="err-import" role="alert"></p>
+      <p class="btn-row mt sticky-actions"><button class="btn btn-grad btn-lg" id="csv-preview-btn" type="button">Preview cards</button></p>
+      <div id="import-preview" class="mt"></div>
+    </div>`;
+  function drawPreview() {
+    const zone = $('#import-preview');
+    if (!cards || !cards.length) { zone.innerHTML = ''; return; }
+    zone.innerHTML = `<h2>Preview — ${cards.length} cards</h2>
+      <p class="small">Remove anything wrong, then save.</p>
+      ${deckPreviewHTML(cards.slice(0, 60))}
+      ${cards.length > 60 ? '<p class="small">…and ' + (cards.length - 60) + ' more.</p>' : ''}
+      <p class="btn-row mt sticky-actions"><button class="btn btn-grad btn-lg" id="import-save">Save deck</button></p>`;
+    wireDeckPreview(zone, cards, drawPreview);
+    zone.querySelector('#import-save').onclick = () => {
+      const title = $('#csv-title').value.trim() || 'Imported deck';
+      d.decks.unshift({ id: 'd' + Date.now(), title, cards: cards.slice() });
+      saveData(d);
+      toast('Imported ' + cards.length + ' cards.', 'success');
+      go('/app/flashcards');
+    };
+  }
+  $('#csv-preview-btn').onclick = async () => {
+    const file = $('#csv-file').files[0];
+    const paste = $('#csv-paste').value.trim();
+    let text = paste;
+    if (file) {
+      try { text = await file.text(); }
+      catch (e) { $('#err-import').textContent = 'Could not read that file — try pasting the rows instead.'; return; }
+      if (!$('#csv-title').value.trim()) $('#csv-title').value = file.name.replace(/\.(csv|txt|tsv)$/i, '');
+    }
+    if (!text) { $('#err-import').textContent = 'Choose a file or paste some rows first.'; return; }
+    cards = parseImportText(text);
+    if (!cards.length) {
+      $('#err-import').textContent = 'No question/answer rows found. Each line needs a comma or tab between question and answer.';
+      return;
+    }
+    $('#err-import').textContent = '';
+    drawPreview();
+    $('#import-preview').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
+  };
+}
+
 function viewFlashcards(main, d) {
   ensureData(d);
   const params = new URLSearchParams(location.search);
-  main.innerHTML = `
-    ${head('Study', 'One round engine: mixed questions, misses come back, mastery climbs. Flip cards when you want them. Everything free.')}
-    <div id="fc-picker"></div>
-    <div class="card mt"><h2>Study your subject</h2><div id="fc-subject">${loadingHTML('your subject')}</div></div>
-    <div id="fc-zone" class="mt"></div>
-    <div class="grid2 mt">
-      <div class="card"><h2>Create from notes</h2>
-        <form id="deck-form">
-          <label for="d-title">Deck title</label>
-          <input id="d-title" required placeholder="e.g. Biology — Photosynthesis">
-          <label for="d-notes">Your notes</label>
-          <textarea id="d-notes" required placeholder="One fact per line works best, e.g.&#10;Mitochondria: releases energy in respiration&#10;Chlorophyll: green pigment that absorbs light"></textarea>
-          <p class="mt"><button class="btn btn-grad" type="submit">Generate deck</button></p>
-          <p class="small">AI generation when available; otherwise local rules from your notes. Either way the deck joins the same Study engine.</p>
-        </form></div>
-      <div class="card"><h2>Import a deck</h2>
-        <p>CSV format: one card per line, <strong style="color:var(--heading)">question,answer</strong>.
-        Anki / Quizlet exports saved as CSV work too.</p>
-        <label for="csv-title">Deck title</label>
-        <input id="csv-title" placeholder="Imported deck">
-        <label for="csv-file">CSV file</label>
-        <input id="csv-file" type="file" accept=".csv,text/csv,text/plain">
-        <p class="mt"><button class="btn btn-green" id="csv-btn" type="button">Import CSV</button></p>
-        <p class="small">Imported decks study through the same round engine as your subjects.</p></div>
-    </div>
-    <div class="card mt"><h2>Your decks</h2><div id="deck-list"></div></div>`;
-  const zone = () => $('#fc-zone');
-  function scrollZone() {
-    zone().scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
+  /* Legacy deep links land on the dedicated session pages. */
+  if (params.get('autostart') === '1' || params.get('due') === '1') {
+    const q = new URLSearchParams();
+    if (params.get('topic')) q.set('topic', params.get('topic'));
+    if (params.get('due') === '1') q.set('due', '1');
+    history.replaceState({}, '', (params.get('mode') === 'flip' ? '/app/study/flip' : '/app/study') +
+      (q.toString() ? '?' + q.toString() : ''));
+    return viewApp(params.get('mode') === 'flip' ? '/app/study/flip' : '/app/study');
   }
+  main.innerHTML = `
+    ${head('Study', 'Pick a mode. Each one opens its own focused screen — one question at a time, misses come back.')}
+    <div id="fc-picker"></div>
+    <div class="card mt"><div id="fc-subject">${loadingHTML('your subject')}</div></div>
+    <div class="card mt"><h2>Your decks</h2>
+      <p class="btn-row">
+        <a class="btn btn-grad" href="/app/decks/create" data-link>Create from notes</a>
+        <a class="btn btn-ghost" href="/app/decks/import" data-link>Import a deck</a></p>
+      <div id="deck-list" class="mt"></div></div>`;
   function drawDecks() {
     const listEl = $('#deck-list');
     if (!listEl) return;
@@ -3269,44 +3593,22 @@ function viewFlashcards(main, d) {
       const known = x.cards.filter(c => c.known === true).length;
       return `<div class="swipe-wrap deck-wrap" data-index="${i}">
         <div class="swipe-actions">
-          <button type="button" class="swipe-act act-done" data-study="${i}">Study</button>
+          <a class="swipe-act act-done" href="/app/study?deck=${i}" data-link>Study</a>
           <button type="button" class="swipe-act act-rename" data-rename-deck="${i}">Rename</button>
           <button type="button" class="swipe-act act-del" data-del-deck="${i}">Delete</button>
         </div>
         <div class="row swipe-front"><span><strong style="color:var(--heading)">${esc(x.title)}</strong><br>
           <span class="small">${x.cards.length} cards · ${known} known</span></span>
-          <span class="row-tools"><button class="btn btn-green btn-sm" data-study="${i}">Study round</button>
-          <button class="btn btn-ghost btn-sm" data-flip-deck="${i}">Flip</button>
+          <span class="row-tools"><a class="btn btn-green btn-sm" href="/app/study?deck=${i}" data-link>Study round</a>
+          <a class="btn btn-ghost btn-sm" href="/app/study/flip?deck=${i}" data-link>Flip</a>
           <button class="btn btn-ghost btn-sm" data-rename-deck="${i}">Rename</button>
           <button class="btn btn-ghost btn-sm" data-del-deck="${i}">Delete</button>
           <button type="button" class="mini-btn" data-move-deck="${i}:-1" aria-label="Move deck up" ${i === 0 ? 'disabled' : ''}>↑</button>
           <button type="button" class="mini-btn" data-move-deck="${i}:1" aria-label="Move deck down" ${i === d.decks.length - 1 ? 'disabled' : ''}>↓</button>
           <button type="button" class="mini-btn drag-handle" aria-label="Drag to reorder deck" title="Drag to reorder">⠿</button></span></div>
       </div>`;
-    }).join('') : '<p>No decks yet — create one from your notes.</p>';
+    }).join('') : '<p class="small">No decks yet — create one from your notes, or import from Quizlet/Anki.</p>';
     attachSwipes(listEl);
-    main.querySelectorAll('[data-study]').forEach(b => b.onclick = () => {
-      const deck = d.decks[Number(b.dataset.study)];
-      if (!deck) return;
-      setPref(d, 'lastDeck', deck.title);
-      mountStudyRound(zone(), d, { course: null, pool: seDeckItems(deck),
-        title: deck.title, count: 10, mode: 'round',
-        onDone: () => { zone().innerHTML = ''; drawDecks(); },
-        onExit: () => { zone().innerHTML = ''; drawDecks(); } });
-      scrollZone();
-    });
-    main.querySelectorAll('[data-flip-deck]').forEach(b => b.onclick = () => {
-      const deck = d.decks[Number(b.dataset.flipDeck)];
-      if (!deck) return;
-      const items = seDeckItems(deck);
-      mountFlipCards(zone(), d, { course: null, title: deck.title, deck,
-        pool: items,
-        cards: deck.cards.map((c, i) => ({ front: c.q, back: c.a,
-          item: items[i], cardIndex: i, starred: !!c.starred })),
-        onDone: () => { zone().innerHTML = ''; drawDecks(); },
-        onExit: () => { zone().innerHTML = ''; drawDecks(); } });
-      scrollZone();
-    });
     main.querySelectorAll('[data-rename-deck]').forEach(b => b.onclick = () => {
       const deck = d.decks[Number(b.dataset.renameDeck)];
       if (!deck) return;
@@ -3335,267 +3637,219 @@ function viewFlashcards(main, d) {
       saveData(d); drawDecks();
     });
   }
-  let fcCourse = null;
   mountCoursePicker($('#fc-picker'), d, course => {
-    fcCourse = course;
     $('#fc-subject').innerHTML = loadingHTML(course.subject + ' study');
     loadCourseData(course).then(({ core }) => {
+      const el = $('#fc-subject'); if (!el) return;
       const pool = seBuildItems(core);
       const topics = core.topics.map(t => t.title);
-      ensureData(d);
       let fcTopic = topics.includes(params.get('topic')) ? params.get('topic')
         : (topics.includes(d.prefs.fcTopic) ? d.prefs.fcTopic : '');
-      let mode = ['round', 'flip', 'starred'].includes(params.get('mode'))
-        ? params.get('mode') : (d.prefs.studyMode || 'round');
       const due = pool.filter(i => seIsDue(d, course, i));
-      const starredItems = pool.filter(i => seIsStarred(d, course, i));
+      const starredCount = pool.filter(i => seIsStarred(d, course, i)).length;
       const ms = memoryStrength(d, course);
-      $('#fc-subject').innerHTML = `
-        <p>${esc(courseLabel(course))} · mastery <strong style="color:var(--heading)">${seMastery(d, course, pool)}%</strong>
-          ${ms ? '· Memory Strength ' + ms.pct + '%' : ''}
-          ${due.length ? '· <strong style="color:var(--heading)">' + due.length + ' due today</strong>' : ''}</p>
-        <label>Mode</label>
-        <div class="chips pill-glide" id="fc-modes">
-          <button type="button" class="chip ${mode === 'round' ? 'active' : ''}" data-mode="round">Study round</button>
-          <button type="button" class="chip ${mode === 'flip' ? 'active' : ''}" data-mode="flip">Flip cards</button>
-          <button type="button" class="chip ${mode === 'starred' ? 'active' : ''}" data-mode="starred">★ Starred (${starredItems.length})</button>
-        </div>
-        <label>Topic / unit</label>
-        <div class="chips pill-glide" id="fc-topics">
-          <button type="button" class="chip ${!fcTopic ? 'active' : ''}" data-topic="">All topics</button>
-          ${topics.map(t => `<button type="button" class="chip ${t === fcTopic ? 'active' : ''}" data-topic="${esc(t)}">${esc(t)} · ${seMastery(d, course, pool.filter(i => i.topic === t))}%</button>`).join('')}
-        </div>
-        <p class="mt btn-row"><button class="btn btn-grad btn-lg" id="fc-start">Start studying</button>
-        ${due.length ? '<button class="btn btn-green" id="fc-due">Due today (' + due.length + ')</button>' : ''}
-        <button class="btn btn-ghost" id="fc-match">Match game</button></p>
-        <p class="small">Questions escalate as you learn: multiple choice → fill-in-blank → type the answer.
-          Misses come back in the same round, then resurface after 1, 3, 7 and 14 days.</p>`;
-      $('#fc-modes').querySelectorAll('.chip').forEach(ch => ch.onclick = () => {
-        mode = ch.dataset.mode;
-        $('#fc-modes').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === ch));
-        setPref(d, 'studyMode', mode);
-      });
-      $('#fc-topics').querySelectorAll('.chip').forEach(ch => ch.onclick = () => {
-        fcTopic = ch.dataset.topic;
-        $('#fc-topics').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === ch));
-        setPref(d, 'fcTopic', fcTopic);
-      });
-      mountUnderline($('#fc-modes')); mountUnderline($('#fc-topics'));
-      const startRound = onlyIds => mountStudyRound(zone(), d, {
-        course, core, pool, topic: fcTopic || undefined,
-        title: course.subject + (fcTopic ? ' — ' + fcTopic : ''),
-        count: 10, onlyIds, mode: 'round',
-        onDone: () => { zone().innerHTML = ''; },
-        onExit: () => { zone().innerHTML = ''; } });
-      $('#fc-start').onclick = () => {
-        if (mode === 'flip') {
-          const items = pool.filter(i => (i.kind === 'term' || i.kind === 'flashcard') &&
-            (!fcTopic || i.topic === fcTopic));
-          if (!items.length) return toast('No cards for that topic yet.', 'error');
-          mountFlipCards(zone(), d, { course, pool,
-            title: course.subject + (fcTopic ? ' — ' + fcTopic : ''),
-            topic: fcTopic,
-            cards: shuffle(items).slice(0, 30).map(i => ({
-              front: i.kind === 'term' ? i.term : i.prompt,
-              back: i.kind === 'term' ? i.definition : i.answer, item: i })),
-            onDone: () => { zone().innerHTML = ''; },
-            onExit: () => { zone().innerHTML = ''; } });
-        } else if (mode === 'starred') {
-          const items = pool.filter(i => seIsStarred(d, course, i) &&
-            (!fcTopic || i.topic === fcTopic));
-          if (!items.length) return toast('No starred items yet — tap ☆ during a round.', 'error');
-          startRound(items.map(i => i.id));
-        } else startRound(null);
-        scrollZone();
-      };
-      const dueBtn = $('#fc-due');
-      if (dueBtn) dueBtn.onclick = () => {
-        startRound(due.map(i => i.id)); scrollZone();
-      };
-      $('#fc-match').onclick = () => {
-        mountMatchGame(zone(), d, { course, pool, topic: fcTopic || undefined,
-          onDone: () => { zone().innerHTML = ''; } });
-        scrollZone();
-      };
-      if (params.get('due') === '1' && due.length) {
-        startRound(due.map(i => i.id)); scrollZone();
-      } else if (params.get('autostart') === '1') {
-        $('#fc-start').click();
+      function drawHub() {
+        const tq = fcTopic ? '?topic=' + encodeURIComponent(fcTopic) : '';
+        el.innerHTML = `
+          <h2>${esc(courseLabel(course))}</h2>
+          <p class="small">Mastery ${seMastery(d, course, pool)}%${ms ? ' · Memory Strength ' + ms.pct + '%' : ''}${due.length ? ' · ' + due.length + ' due today' : ''}</p>
+          <label>Topic / unit</label>
+          <div class="chips" id="fc-topics">
+            <button type="button" class="chip ${!fcTopic ? 'active' : ''}" data-topic="">All topics</button>
+            ${topics.map(t => `<button type="button" class="chip ${t === fcTopic ? 'active' : ''}" data-topic="${esc(t)}">${esc(t)} · ${seMastery(d, course, pool.filter(i => i.topic === t))}%</button>`).join('')}
+          </div>
+          <div class="mode-grid mt">
+            <a class="mode-card primary" href="/app/study${tq}" data-link>
+              <strong>Study round</strong><span>10 mixed questions. Misses come back in the same round.</span></a>
+            <a class="mode-card" href="/app/study/flip${tq}" data-link>
+              <strong>Flip cards</strong><span>Classic flashcards, Know / Still-learning piles.</span></a>
+            ${due.length ? `<a class="mode-card" href="/app/study?due=1" data-link>
+              <strong>Due today (${due.length})</strong><span>Spaced review — the items your memory needs now.</span></a>` : ''}
+            <a class="mode-card" href="/app/study?starred=1${fcTopic ? '&topic=' + encodeURIComponent(fcTopic) : ''}" data-link>
+              <strong>★ Starred (${starredCount})</strong><span>Items you marked as tricky.</span></a>
+            <a class="mode-card" href="/app/quizzes/match${tq}" data-link>
+              <strong>Match</strong><span>Pair terms to meanings against the clock.</span></a>
+            <a class="mode-card" href="/app/quizzes/test${tq}" data-link>
+              <strong>Test mode</strong><span>Timed exam questions with marking points.</span></a>
+          </div>`;
+        el.querySelectorAll('[data-topic]').forEach(ch => ch.onclick = () => {
+          fcTopic = ch.dataset.topic;
+          setPref(d, 'fcTopic', fcTopic);
+          drawHub();
+        });
       }
-    }).catch(() => { $('#fc-subject').innerHTML = errorHTML('study'); });
+      drawHub();
+    }).catch(() => { const el = $('#fc-subject'); if (el) el.innerHTML = errorHTML('study'); });
   });
   drawDecks();
-  $('#deck-form').onsubmit = async e => {
-    e.preventDefault();
-    const notes = $('#d-notes').value;
-    const title = $('#d-title').value.trim();
-    const btn = e.target.querySelector('button[type="submit"]');
-    btnBusy(btn, 'Generating…');
-    let cards = null, aiUsed = false;
-    try {
-      const r = await fetch('/api/tutor', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode: 'flashcards', message: notes.slice(0, 20000),
-          context: { course: fcCourse ? courseLabel(fcCourse) : '' } })
-      });
-      const j = await r.json().catch(() => null);
-      if (r.ok && j && Array.isArray(j.cards) && j.cards.length) {
-        cards = j.cards.map(c => ({ q: String(c.q), a: String(c.a), known: null }));
-        aiUsed = true;
-      }
-    } catch (err) { /* fall through to local rules */ }
-    if (!cards) cards = cardsFromNotes(notes);
-    if (!cards.length) { btnReset(btn); return toast('Add a few lines of notes first — one fact per line works best.', 'error'); }
-    d.decks.unshift({ id: 'd' + Date.now(), title, cards });
-    saveData(d); drawDecks(); btnDone(btn, 'Deck saved');
-    toast('Deck created with ' + cards.length + ' cards' + (aiUsed ? ' by AI' : '') + '.', 'success');
-    e.target.reset();
-  };
-  $('#csv-btn').onclick = () => {
-    const file = $('#csv-file').files[0];
-    if (!file) return toast('Choose a CSV file first.', 'error');
-    file.text().then(text => {
-      const cards = text.split(/\r?\n/).map(line => {
-        const i = line.indexOf(',');
-        if (i < 1) return null;
-        const q = line.slice(0, i).replace(/^"|"$/g, '').trim();
-        const a = line.slice(i + 1).replace(/^"|"$/g, '').trim();
-        return q && a ? { q, a, known: null } : null;
-      }).filter(Boolean);
-      if (!cards.length) return toast('No question,answer rows found in that file.', 'error');
-      d.decks.unshift({ id: 'd' + Date.now(), title: $('#csv-title').value.trim() || file.name.replace(/\.csv$/i, ''), cards });
-      saveData(d); drawDecks();
-      toast('Imported ' + cards.length + ' cards.', 'success');
-    }).catch(() => toast('Could not read that file.', 'error'));
-  };
 }
 
 
-/* ---------------- Learn (real subject browser) ---------------- */
+/* ---------------- Learn: units -> unit page -> lesson page ---------------- */
+function learnDoneKey(course, st) { return course.level + ':' + course.slug + ':' + st.title; }
 function viewLearn(main, d) {
   ensureData(d);
   main.innerHTML = `
-    ${head('Learn', 'Short lessons that check you as you go — teach, check, apply. No passive reading.')}
+    ${head('Learn', 'Choose a unit. Each lesson teaches in short parts, checks you, then tests you.')}
     <div id="learn-picker"></div>
-    <div id="learn-zone" class="mt">${loadingHTML('lessons')}</div>`;
+    <div id="learn-zone" class="mt">${loadingHTML('units')}</div>`;
   mountCoursePicker($('#learn-picker'), d, course => {
     const zone = $('#learn-zone');
-    zone.innerHTML = loadingHTML(course.subject + ' lessons');
-    loadCourseData(course).then(({ core, overlay }) => {
+    zone.innerHTML = loadingHTML(course.subject + ' units');
+    loadCourseData(course).then(({ core }) => {
+      if (!$('#learn-zone')) return;
       const pool = seBuildItems(core);
-      const doneKey = st => course.level + ':' + course.slug + ':' + st.title;
-      function drawList() {
-        const total = core.topics.reduce((n, t) => n + t.subtopics.length, 0);
-        const done = core.topics.reduce((n, t) =>
-          n + t.subtopics.filter(st => d.subtopicsDone.includes(doneKey(st))).length, 0);
-        zone.innerHTML = overlayHTML(course, overlay) + `
-          <div class="card mt"><h2>${esc(core.subject)}</h2>
-            ${core.overview ? `<p>${esc(core.overview)}</p>` : ''}
-            <p class="small">${done} of ${total} lessons completed · mastery ${seMastery(d, course, pool)}%</p>
-            <div class="bar"><i style="width:${total ? (done / total) * 100 : 0}%"></i></div></div>
-          ${core.topics.map((t, ti) => {
-            const mastery = seMastery(d, course, pool.filter(i => i.topic === t.title));
-            return `<div class="card mt se-path-unit">
-            <div class="se-path-head">${rbRingHTML(mastery, esc(t.title) + ' mastery')}
-              <div><h2>${esc(t.title)}</h2>
-              <p class="small">${mastery}% mastery · ${t.subtopics.length} lessons</p>
-              <p class="btn-row"><button class="btn btn-grad btn-sm" data-study-unit="${esc(t.title)}">Study unit</button>
-              ${course.level === 'BTEC' ? '<a class="btn btn-ghost btn-sm" href="/app/coursework" data-link>Coursework Coach</a>' : ''}</p></div></div>
-            ${t.subtopics.map((st, si) => {
-              const prog = d.lessonProgress[doneKey(st)];
-              return `<div class="row"><span>
-              <strong style="color:var(--heading)">${esc(st.title)}</strong>
-              ${prog && prog.checksTotal ? `<br><span class="small">Checks ${prog.checksCorrect}/${prog.checksTotal}</span>` : ''}</span>
-              <span>${d.subtopicsDone.includes(doneKey(st)) ? '<span class="badge">✓ Done</span> ' : ''}
-              <button class="btn btn-green btn-sm" data-open="${ti}:${si}">Lesson</button></span></div>`;
-            }).join('')}
-            </div>`;
-          }).join('')}
-          ${core.glossary.length ? `<details class="card mt"><summary><strong style="color:var(--heading)">Glossary reference</strong></summary>
-            ${core.glossary.map(g => `<div class="row"><span><strong style="color:var(--heading)">${esc(g.term)}</strong>
-              <br><span class="small">${esc(g.definition)}${g.example ? ' — ' + esc(g.example) : ''}</span></span></div>`).join('')}</details>` : ''}
-          ${core.formulas.length ? `<details class="card mt"><summary><strong style="color:var(--heading)">Formulas &amp; procedures</strong></summary>
-            ${core.formulas.map(f => `<div class="row"><span><strong style="color:var(--heading)">${esc(f.name)}</strong>
-              <br><span class="small">${esc(f.formula)}${f.when ? '<br>Use: ' + esc(f.when) : ''}${f.example ? '<br>Example: ' + esc(f.example) : ''}</span></span></div>`).join('')}</details>` : ''}
-          ${core.practicals.length ? `<details class="card mt"><summary><strong style="color:var(--heading)">Required practicals</strong></summary>
-            ${core.practicals.map(pr => `<div class="row"><span><strong style="color:var(--heading)">${esc(pr.name)}</strong>
-              ${pr.detail ? `<br><span class="small">${esc(pr.detail)}</span>` : ''}</span></div>`).join('')}</details>` : ''}`;
-        zone.querySelectorAll('[data-rb-ring]').forEach(r => rbSetRing(r, Number(r.dataset.rbRing) || 0));
-        zone.querySelectorAll('[data-study-unit]').forEach(b => b.onclick = () => {
-          go('/app/flashcards?topic=' + encodeURIComponent(b.dataset.studyUnit) + '&autostart=1');
-        });
-        zone.querySelectorAll('[data-open]').forEach(b => b.onclick = () => {
-          const [ti, si] = b.dataset.open.split(':').map(Number);
-          startLesson(core.topics[ti], core.topics[ti].subtopics[si]);
-          zone.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
-        });
+      const total = core.topics.reduce((n, t) => n + t.subtopics.length, 0);
+      const done = core.topics.reduce((n, t) =>
+        n + t.subtopics.filter(st => d.subtopicsDone.includes(learnDoneKey(course, st))).length, 0);
+      zone.innerHTML = `
+        <div class="card"><h2>${esc(courseLabel(course))}</h2>
+          <p class="small">${done} of ${total} lessons completed · mastery ${seMastery(d, course, pool)}%</p>
+          <div class="bar"><i style="width:${total ? (done / total) * 100 : 0}%"></i></div></div>
+        <div class="unit-list mt">
+        ${core.topics.map((t, ti) => {
+          const mastery = seMastery(d, course, pool.filter(i => i.topic === t.title));
+          const unitDone = t.subtopics.filter(st => d.subtopicsDone.includes(learnDoneKey(course, st))).length;
+          return `<a class="unit-row" href="/app/learn/unit?unit=${ti}" data-link>
+            <span class="unit-ring">${rbRingHTML(mastery, esc(t.title) + ' mastery')}</span>
+            <span class="unit-meta"><strong>${esc(t.title)}</strong>
+            <span class="small">${t.subtopics.length} lessons · ${unitDone} done · ${mastery}% mastery</span></span>
+            <span class="unit-go" aria-hidden="true">›</span></a>`;
+        }).join('')}
+        </div>`;
+      zone.querySelectorAll('[data-rb-ring]').forEach(r => rbSetRing(r, Number(r.dataset.rbRing) || 0));
+    }).catch(() => { zone.innerHTML = errorHTML('units'); });
+  });
+}
+function viewLearnUnit(main, d) {
+  ensureData(d);
+  const ti = Number(new URLSearchParams(location.search).get('unit') || 0);
+  main.innerHTML = screenHead('/app/learn', 'Learn', 'Unit', 'Loading…') +
+    '<div id="unit-zone">' + loadingHTML('unit') + '</div>';
+  loadCatalog().then(catalog => {
+    const course = currentCourse(d, catalog);
+    return loadCourseData(course).then(({ core }) => {
+      const zone = $('#unit-zone'); if (!zone) return;
+      const topic = core.topics[ti] || core.topics[0];
+      if (!topic) { zone.innerHTML = errorHTML('this unit'); return; }
+      const pool = seBuildItems(core);
+      const mastery = seMastery(d, course, pool.filter(i => i.topic === topic.title));
+      main.querySelector('.screen-head').outerHTML = screenHead('/app/learn', 'Learn', topic.title,
+        courseLabel(course) + ' · ' + mastery + '% mastery');
+      const z2 = $('#unit-zone');
+      z2.innerHTML = `
+        <p class="btn-row"><a class="btn btn-grad" href="/app/study?topic=${encodeURIComponent(topic.title)}" data-link>Study this unit</a>
+        ${course.level === 'BTEC' ? '<a class="btn btn-ghost" href="/app/coursework" data-link>Coursework Coach</a>' : ''}</p>
+        <div class="unit-list mt">
+        ${topic.subtopics.map((st, si) => {
+          const prog = d.lessonProgress[learnDoneKey(course, st)];
+          const isDone = d.subtopicsDone.includes(learnDoneKey(course, st));
+          return `<a class="unit-row" href="/app/learn/lesson?unit=${ti}&lesson=${si}" data-link>
+            <span class="lesson-num">${isDone ? '✓' : si + 1}</span>
+            <span class="unit-meta"><strong>${esc(st.title)}</strong>
+            <span class="small">${isDone ? 'Completed' : 'Teach · check · apply'}${prog && prog.checksTotal ? ' · checks ' + prog.checksCorrect + '/' + prog.checksTotal : ''}</span></span>
+            <span class="unit-go" aria-hidden="true">›</span></a>`;
+        }).join('')}
+        </div>
+        ${(core.glossary.length || core.formulas.length || core.practicals.length) ? `
+        <details class="card mt reference-card"><summary><strong style="color:var(--heading)">Reference</strong>
+          <span class="small"> — glossary, formulas and practicals, only if you need them</span></summary>
+          ${core.glossary.length ? '<h3 class="mt">Glossary</h3>' + core.glossary.map(g =>
+            `<div class="row"><span><strong style="color:var(--heading)">${esc(g.term)}</strong><br>
+            <span class="small">${esc(g.definition)}${g.example ? ' — ' + esc(g.example) : ''}</span></span></div>`).join('') : ''}
+          ${core.formulas.length ? '<h3 class="mt">Formulas &amp; procedures</h3>' + core.formulas.map(f =>
+            `<div class="row"><span><strong style="color:var(--heading)">${esc(f.name)}</strong><br>
+            <span class="small">${esc(f.formula)}${f.when ? '<br>Use: ' + esc(f.when) : ''}${f.example ? '<br>Example: ' + esc(f.example) : ''}</span></span></div>`).join('') : ''}
+          ${core.practicals.length ? '<h3 class="mt">Required practicals</h3>' + core.practicals.map(pr =>
+            `<div class="row"><span><strong style="color:var(--heading)">${esc(pr.name)}</strong>
+            ${pr.detail ? `<br><span class="small">${esc(pr.detail)}</span>` : ''}</span></div>`).join('') : ''}
+        </details>` : ''}`;
+    });
+  }).catch(() => { const z = $('#unit-zone'); if (z) z.innerHTML = errorHTML('this unit'); });
+}
+function viewLearnLesson(main, d) {
+  ensureData(d);
+  const params = new URLSearchParams(location.search);
+  const ti = Number(params.get('unit') || 0), si = Number(params.get('lesson') || 0);
+  main.innerHTML = screenHead('/app/learn/unit?unit=' + ti, 'Unit', 'Lesson', 'Loading…') +
+    '<div id="lesson-zone">' + loadingHTML('lesson') + '</div>';
+  loadCatalog().then(catalog => {
+    const course = currentCourse(d, catalog);
+    return loadCourseData(course).then(({ core }) => {
+      const zone = $('#lesson-zone'); if (!zone) return;
+      const topic = core.topics[ti] || core.topics[0];
+      const st = topic && (topic.subtopics[si] || topic.subtopics[0]);
+      if (!topic || !st) { zone.innerHTML = errorHTML('this lesson'); return; }
+      trackActivity(d, 'lesson', 'Lesson — ' + st.title + ' (' + courseLabel(course) + ')',
+        '/app/learn/lesson?unit=' + ti + '&lesson=' + si,
+        { course: courseKey(course), topic: topic.title, subtopic: st.title });
+      setPref(d, 'learnTopic', topic.title);
+      const pool = seBuildItems(core);
+      const segments = seLessonSegments(st);
+      const subItems = pool.filter(i => i.subtopic === st.title);
+      const checkPool = subItems.length >= 3 ? subItems : pool.filter(i => i.topic === topic.title);
+      let seg = 0, checksCorrect = 0, checksTotal = 0;
+      const backHref = '/app/learn/unit?unit=' + ti;
+      function setHead(sub) {
+        const h = main.querySelector('.screen-head');
+        if (h) h.outerHTML = screenHead(backHref, topic.title, st.title, sub);
       }
-      function startLesson(topic, st) {
-        trackActivity(d, 'lesson', 'Lesson — ' + st.title + ' (' + courseLabel(course) + ')',
-          '/app/learn', { course: courseKey(course), topic: topic.title, subtopic: st.title });
-        setPref(d, 'learnTopic', topic.title);
-        const segments = seLessonSegments(st);
-        const subItems = pool.filter(i => i.subtopic === st.title);
-        const checkPool = subItems.length >= 3 ? subItems
-          : pool.filter(i => i.topic === topic.title);
-        let seg = 0, checksCorrect = 0, checksTotal = 0;
-        function drawSegment() {
-          if (seg >= segments.length) return drawApply();
-          const kp = (st.keyPoints || [])[seg % Math.max(1, (st.keyPoints || []).length)];
-          zone.innerHTML = `<div class="card se-lesson">
-            <p class="btn-row"><button class="btn btn-ghost btn-sm" id="lesson-back">← All topics</button>
-              <span class="badge">${esc(topic.title)}</span></p>
-            <h2>${esc(st.title)}</h2>
-            <p class="small">Part ${seg + 1} of ${segments.length}</p>
-            <div class="bar" style="margin-bottom:16px"><i style="width:${seg / segments.length * 100}%"></i></div>
-            <p class="se-lesson-text">${esc(segments[seg])}</p>
-            ${kp ? `<p class="se-keypoint"><strong style="color:var(--heading)">Key point:</strong> ${esc(kp)}</p>` : ''}
-            ${seg === segments.length - 1 && (st.examTips || []).length
-              ? `<p class="small"><strong style="color:var(--heading)">Exam tip:</strong> ${esc(st.examTips[0])}</p>` : ''}
-            <p class="btn-row mt sticky-actions">
-              <button class="btn btn-grad btn-lg" id="lesson-check">Check me</button>
-              <button class="btn btn-ghost" id="lesson-skip">Skip check</button></p>
-            <div id="lesson-check-zone" class="mt"></div></div>`;
-          zone.querySelector('#lesson-back').onclick = drawList;
-          zone.querySelector('#lesson-skip').onclick = () => { seg++; drawSegment(); };
-          zone.querySelector('#lesson-check').onclick = () => {
-            zone.querySelector('#lesson-check').disabled = true;
-            mountStudyRound(zone.querySelector('#lesson-check-zone'), d, {
-              course, core, pool: checkPool.length ? checkPool : pool,
-              subtopic: checkPool === subItems ? st.title : undefined,
-              topic: checkPool === subItems ? undefined : topic.title,
-              count: 1, noMatching: true, title: 'Quick check',
-              onRoundComplete: r => { checksTotal += r.answered; checksCorrect += r.correct; },
-              onDone: () => { seg++; drawSegment(); },
-              onExit: () => { seg++; drawSegment(); }
-            });
-          };
-        }
-        function drawApply() {
-          zone.innerHTML = `<div class="card"><span class="badge">${esc(topic.title)}</span>
-            <h2 style="margin-top:10px">Apply it — ${esc(st.title)}</h2>
-            <p>Short round on this lesson. This is where the XP and mastery come from.</p>
-            <div id="lesson-apply-zone"></div></div>`;
-          mountStudyRound(zone.querySelector('#lesson-apply-zone'), d, {
+      function drawSegment() {
+        if (seg >= segments.length) return drawApply();
+        setHead('Part ' + (seg + 1) + ' of ' + segments.length + ' · ' + courseLabel(course));
+        const kp = (st.keyPoints || [])[seg % Math.max(1, (st.keyPoints || []).length)];
+        const z = $('#lesson-zone');
+        z.innerHTML = `<div class="card lesson-card">
+          <div class="bar" style="margin-bottom:18px"><i style="width:${seg / segments.length * 100}%"></i></div>
+          <p class="se-lesson-text">${esc(segments[seg])}</p>
+          ${kp ? `<p class="se-keypoint"><strong style="color:var(--heading)">Key point:</strong> ${esc(kp)}</p>` : ''}
+          ${seg === segments.length - 1 && (st.examTips || []).length
+            ? `<p class="small"><strong style="color:var(--heading)">Exam tip:</strong> ${esc(st.examTips[0])}</p>` : ''}
+          <p class="btn-row mt sticky-actions">
+            <button class="btn btn-grad btn-lg" id="lesson-check">Check me</button>
+            <button class="btn btn-ghost" id="lesson-skip">Skip check</button></p>
+        </div>`;
+        window.scrollTo(0, 0);
+        z.querySelector('#lesson-skip').onclick = () => { seg++; drawSegment(); };
+        z.querySelector('#lesson-check').onclick = () => {
+          setHead('Quick check · part ' + (seg + 1) + ' of ' + segments.length);
+          const z2 = $('#lesson-zone');
+          z2.innerHTML = '<div id="lesson-check-zone"></div>';
+          window.scrollTo(0, 0);
+          mountStudyRound(z2.querySelector('#lesson-check-zone'), d, {
             course, core, pool: checkPool.length ? checkPool : pool,
             subtopic: checkPool === subItems ? st.title : undefined,
             topic: checkPool === subItems ? undefined : topic.title,
-            count: 8, title: st.title,
-            onRoundComplete: r => {
-              checksTotal += r.answered; checksCorrect += r.correct;
-              d.lessonProgress[doneKey(st)] = {
-                checksCorrect, checksTotal, completedAt: new Date().toISOString() };
-              if (!d.subtopicsDone.includes(doneKey(st))) d.subtopicsDone.push(doneKey(st));
-              saveData(d);
-            },
-            onDone: drawList, onExit: drawList
+            count: 1, noMatching: true, title: 'Quick check',
+            onRoundComplete: r => { checksTotal += r.answered; checksCorrect += r.correct; },
+            onDone: () => { seg++; drawSegment(); },
+            onExit: () => { seg++; drawSegment(); }
           });
-        }
-        drawSegment();
+        };
       }
-      drawList();
-    }).catch(() => { zone.innerHTML = errorHTML('lessons'); });
-  });
+      function drawApply() {
+        setHead('Apply it · short round on this lesson');
+        const z = $('#lesson-zone');
+        z.innerHTML = '<div id="lesson-apply-zone"></div>';
+        window.scrollTo(0, 0);
+        mountStudyRound(z.querySelector('#lesson-apply-zone'), d, {
+          course, core, pool: checkPool.length ? checkPool : pool,
+          subtopic: checkPool === subItems ? st.title : undefined,
+          topic: checkPool === subItems ? undefined : topic.title,
+          count: 8, title: st.title,
+          onRoundComplete: r => {
+            checksTotal += r.answered; checksCorrect += r.correct;
+            d.lessonProgress[learnDoneKey(course, st)] = {
+              checksCorrect, checksTotal, completedAt: new Date().toISOString() };
+            if (!d.subtopicsDone.includes(learnDoneKey(course, st))) d.subtopicsDone.push(learnDoneKey(course, st));
+            saveData(d);
+          },
+          onDone: () => go(backHref), onExit: () => go(backHref)
+        });
+      }
+      drawSegment();
+    });
+  }).catch(() => { const z = $('#lesson-zone'); if (z) z.innerHTML = errorHTML('this lesson'); });
 }
 
 
@@ -3726,7 +3980,7 @@ function viewTutor(main, d) {
     chat.appendChild(row);
     chat.scrollTop = chat.scrollHeight;
     row.querySelector('[data-follow="quiz"]').onclick = () => {
-      go('/app/flashcards?autostart=1' + (topic ? '&topic=' + encodeURIComponent(topic) : ''));
+      go('/app/study' + (topic ? '?topic=' + encodeURIComponent(topic) : ''));
     };
     row.querySelector('[data-follow="simpler"]').onclick = () =>
       send('Explain that more simply, with a everyday example.', 'ask');
@@ -3793,15 +4047,22 @@ function viewTutor(main, d) {
 }
 
 
-/* ---------------- quizzes (real subject questions, self-marked) ---------------- */
+/* ---------------- quizzes hub: mode cards -> dedicated pages ---------------- */
 function viewQuizzes(main, d) {
   ensureData(d);
   const params = new URLSearchParams(location.search);
-  let course = null;
+  /* Legacy deep links land on the dedicated pages. */
+  if (params.get('mode') === 'test' || params.get('mode') === 'match' || params.get('due') === '1') {
+    const dest = params.get('mode') === 'test' ? '/app/quizzes/test'
+      : params.get('mode') === 'match' ? '/app/quizzes/match' : '/app/study?due=1';
+    const tq = params.get('topic') ? (dest.includes('?') ? '&' : '?') + 'topic=' + encodeURIComponent(params.get('topic')) : '';
+    history.replaceState({}, '', dest + tq);
+    return viewApp(dest.split('?')[0]);
+  }
   main.innerHTML = `
-    ${head('Quizzes & Tests', 'Mixed study rounds, timed exam-style tests and Match — misses always come back.')}
+    ${head('Quizzes & Tests', 'Choose a mode. Each opens its own screen — timers only start when you do.')}
     <div id="quiz-picker"></div>
-    <div id="quiz-zone" class="mt"></div>
+    <div id="quiz-zone" class="mt">${loadingHTML('quizzes')}</div>
     <div class="card mt"><h2>Past scores</h2><div id="score-list"></div></div>`;
   function drawScores() {
     const el = $('#score-list');
@@ -3810,76 +4071,45 @@ function viewQuizzes(main, d) {
       ? d.quizScores.slice().reverse().slice(0, 12).map(s =>
         `<div class="row"><span>${esc(s.date)}${s.subject ? ' · ' + esc(s.subject) : ''}</span>
          <span class="badge ${s.pct >= 70 ? '' : 'amber'}">${s.score}/${s.total} · ${s.pct}%</span></div>`).join('')
-      : '<p>No tests yet — your scores will show here.</p>';
+      : '<p class="small">No tests yet — your scores will show here.</p>';
   }
-  mountCoursePicker($('#quiz-picker'), d, c => {
-    course = c;
+  mountCoursePicker($('#quiz-picker'), d, course => {
     const zone = $('#quiz-zone');
     zone.innerHTML = loadingHTML(course.subject + ' quizzes');
     loadCourseData(course).then(({ core }) => {
+      if (!$('#quiz-zone')) return;
       const pool = seBuildItems(core);
       const topics = core.topics.map(t => t.title);
       let chosen = topics.includes(params.get('topic')) ? params.get('topic')
         : (topics.includes(d.prefs.quizTopic) ? d.prefs.quizTopic : '');
-      let testCount = 10;
       const due = pool.filter(i => seIsDue(d, course, i));
       function drawHub() {
+        const tq = chosen ? '?topic=' + encodeURIComponent(chosen) : '';
         zone.innerHTML = `<div class="card">
           <h2>${esc(courseLabel(course))}</h2>
-          <p class="small">Mastery ${seMastery(d, course, pool)}%
-            ${due.length ? '· ' + due.length + ' due today' : ''}
-            · Daily quest ${Math.min(seDailyCount(d), seDailyTarget(d))}/${seDailyTarget(d)}</p>
+          <p class="small">Mastery ${seMastery(d, course, pool)}%${due.length ? ' · ' + due.length + ' due today' : ''} · Daily quest ${Math.min(seDailyCount(d), seDailyTarget(d))}/${seDailyTarget(d)}</p>
           <label>Topic / unit</label>
-          <div class="chips pill-glide" id="quiz-topics">
+          <div class="chips" id="quiz-topics">
             <button type="button" class="chip ${!chosen ? 'active' : ''}" data-qtopic="">All topics</button>
             ${topics.map(t => `<button type="button" class="chip ${t === chosen ? 'active' : ''}" data-qtopic="${esc(t)}">${esc(t)}</button>`).join('')}
           </div>
-          <div class="grid2">
-            <div class="card"><h3>Study round</h3>
-              <p class="small">10 mixed questions — MCQ, fill-in-blank, typed recall, matching. Misses re-asked.</p>
-              <p class="btn-row"><button class="btn btn-grad" id="q-round">Start round</button>
-              ${due.length ? '<button class="btn btn-green" id="q-due">Due today (' + due.length + ')</button>' : ''}</p></div>
-            <div class="card"><h3>Test mode</h3>
-              <p class="small">Timed exam questions, marks-weighted, per-question review.</p>
-              <div class="chips pill-glide" id="test-counts">
-                ${[5, 10, 15].map(n => `<button type="button" class="chip ${n === testCount ? 'active' : ''}" data-count="${n}">${n} questions</button>`).join('')}
-              </div>
-              <p class="btn-row"><button class="btn btn-grad" id="q-test">Start test</button></p></div>
-            <div class="card"><h3>Match</h3>
-              <p class="small">6 term pairs against the clock. Wrong pair = +1 second.</p>
-              <p class="btn-row"><button class="btn btn-green" id="q-match">Play Match</button></p></div>
-            <div class="card"><h3>Flip cards</h3>
-              <p class="small">Classic flashcards with Know / Still-learning piles.</p>
-              <p class="btn-row"><a class="btn btn-ghost" href="/app/flashcards?mode=flip${chosen ? '&topic=' + encodeURIComponent(chosen) : ''}" data-link>Open flashcards</a></p></div>
+          <div class="mode-grid mt">
+            <a class="mode-card primary" href="/app/study${tq}" data-link>
+              <strong>Study round</strong><span>10 mixed questions — MCQ, fill-in-blank, typed recall, matching. Misses re-asked.</span></a>
+            <a class="mode-card" href="/app/quizzes/test${tq}" data-link>
+              <strong>Test mode</strong><span>Timed exam questions, marks-weighted, per-question review. Timer starts on Start.</span></a>
+            <a class="mode-card" href="/app/quizzes/match${tq}" data-link>
+              <strong>Match</strong><span>6 term pairs against the clock. Wrong pair = +1 second.</span></a>
+            <a class="mode-card" href="/app/study/flip${tq}" data-link>
+              <strong>Flip cards</strong><span>Classic flashcards with Know / Still-learning piles.</span></a>
+            ${due.length ? `<a class="mode-card" href="/app/study?due=1" data-link>
+              <strong>Due today (${due.length})</strong><span>Spaced review of what your memory needs now.</span></a>` : ''}
           </div></div>`;
         zone.querySelectorAll('[data-qtopic]').forEach(ch => ch.onclick = () => {
           chosen = ch.dataset.qtopic;
-          zone.querySelectorAll('[data-qtopic]').forEach(x => x.classList.toggle('active', x === ch));
           setPref(d, 'quizTopic', chosen);
+          drawHub();
         });
-        zone.querySelectorAll('[data-count]').forEach(ch => ch.onclick = () => {
-          testCount = Number(ch.dataset.count);
-          zone.querySelectorAll('[data-count]').forEach(x => x.classList.toggle('active', x === ch));
-        });
-        mountUnderline(zone.querySelector('#quiz-topics'));
-        const back = () => { drawHub(); drawScores(); };
-        zone.querySelector('#q-round').onclick = () => mountStudyRound(zone, d, {
-          course, core, pool, topic: chosen || undefined,
-          title: course.subject + (chosen ? ' — ' + chosen : ''),
-          count: 10, includeExam: true, onDone: back, onExit: back });
-        const dueBtn = zone.querySelector('#q-due');
-        if (dueBtn) dueBtn.onclick = () => mountStudyRound(zone, d, {
-          course, core, pool, onlyIds: due.map(i => i.id),
-          title: 'Due today', count: Math.min(15, due.length),
-          includeExam: true, onDone: back, onExit: back });
-        zone.querySelector('#q-test').onclick = () => mountTestMode(zone, d, {
-          course, pool, topic: chosen || undefined, count: testCount,
-          onDone: back, onExit: back });
-        zone.querySelector('#q-match').onclick = () => mountMatchGame(zone, d, {
-          course, pool, topic: chosen || undefined, onDone: back });
-        if (params.get('due') === '1' && due.length) zone.querySelector('#q-due').click();
-        else if (params.get('mode') === 'test') zone.querySelector('#q-test').click();
-        else if (params.get('mode') === 'match') zone.querySelector('#q-match').click();
       }
       drawHub();
     }).catch(() => { zone.innerHTML = errorHTML('quizzes'); });
@@ -4115,66 +4345,112 @@ function normaliseCriteria(doc) {
   return out.length ? out : null;
 }
 const flatCriteria = unit => unit.aims.flatMap(a => a.criteria.map(c => ({ ...c, aim: a.title })));
+function courseworkUnits(course, core) {
+  const internal = (core.units || []).filter(u => /internal/i.test(u.assessment || ''));
+  return internal.length ? internal : (core.units || []);
+}
+function loadCoursework(course) {
+  return Promise.all([
+    loadCourseData(course),
+    course.criteriaPath ? fetchJSON(course.criteriaPath).catch(() => null)
+      : fetchJSON('data/criteria/' + course.slug + '.json').catch(() => null)
+  ]).then(([{ core }, criteriaDoc]) => ({ core, criteriaUnits: normaliseCriteria(criteriaDoc) }));
+}
+function critUnitFor(criteriaUnits, u) {
+  if (!criteriaUnits) return null;
+  return criteriaUnits.find(cu => String(cu.number) === String(u.number)) ||
+    criteriaUnits.find(cu => cu.title && u.title &&
+      cu.title.toLowerCase().includes(u.title.toLowerCase().slice(0, 12))) || null;
+}
 function viewCoursework(main, d) {
   ensureData(d);
   main.innerHTML = `
-    ${head('Coursework Coach', 'Your BTEC assignment criteria, unit by unit — what Pass, Merit and Distinction actually need, and a draft check against them. Free, like everything here.')}
+    ${head('Coursework Coach', 'Pick a unit. See exactly what Pass, Merit and Distinction need, tick criteria off, and check your draft.')}
     <div id="cw-picker"></div>
     <div id="cw-zone" class="mt">${loadingHTML('coursework units')}</div>`;
   mountCoursePicker($('#cw-picker'), d, course => {
     const zone = $('#cw-zone');
     if (course.level !== 'BTEC') {
       zone.innerHTML = `<div class="card empty">The Coursework Coach is for BTEC assignments.
-        Pick a BTEC subject above — GCSE and A-level coursework guidance lives in Learn.</div>`;
+        Pick a BTEC subject above — GCSE and A-level guidance lives in Learn.</div>`;
       return;
     }
     zone.innerHTML = loadingHTML(course.subject + ' units');
-    Promise.all([
-      loadCourseData(course),
-      course.criteriaPath ? fetchJSON(course.criteriaPath).catch(() => null)
-        : fetchJSON('data/criteria/' + course.slug + '.json').catch(() => null)
-    ]).then(([{ core }, criteriaDoc]) => {
-      const criteriaUnits = normaliseCriteria(criteriaDoc);
-      const internal = (core.units || []).filter(u => /internal/i.test(u.assessment || ''));
-      const units = internal.length ? internal : (core.units || []);
+    loadCoursework(course).then(({ core, criteriaUnits }) => {
+      if (!$('#cw-zone')) return;
+      const units = courseworkUnits(course, core);
       if (!units.length) { zone.innerHTML = errorHTML('units for this subject'); return; }
-      let selected = units[0];
-      let openAim = 0, trackedUnit = null;
-      function critUnit(u) {
-        if (!criteriaUnits) return null;
-        return criteriaUnits.find(cu => String(cu.number) === String(u.number)) ||
-               criteriaUnits.find(cu => cu.title && u.title && cu.title.toLowerCase().includes(u.title.toLowerCase().slice(0, 12))) || null;
-      }
-      function tickKey(u, code) { return courseKey(course) + '|U' + u.number + '|' + code; }
+      zone.innerHTML = `
+        <div class="card"><h2>${esc(courseLabel(course))}</h2>${suiteNote(course)}</div>
+        <div class="unit-list mt">
+        ${units.map(u => {
+          const cu = critUnitFor(criteriaUnits, u);
+          const total = cu ? flatCriteria(cu).length : 0;
+          const ticked = cu ? flatCriteria(cu).filter(c =>
+            d.criteriaTicks[courseKey(course) + '|U' + u.number + '|' + c.code]).length : 0;
+          const pct = total ? Math.round(ticked / total * 100) : 0;
+          return `<a class="unit-row" href="/app/coursework/unit?unit=${encodeURIComponent(u.number)}" data-link>
+            <span class="lesson-num">${esc(u.number)}</span>
+            <span class="unit-meta"><strong>Unit ${esc(u.number)}: ${esc(u.title)}</strong>
+            <span class="small">${total ? ticked + ' of ' + total + ' criteria ticked' : 'Criteria checklist and draft check'}</span>
+            ${total ? `<span class="bar unit-bar"><i style="width:${pct}%"></i></span>` : ''}</span>
+            <span class="unit-go" aria-hidden="true">›</span></a>`;
+        }).join('')}
+        </div>`;
+    }).catch(() => { zone.innerHTML = errorHTML('coursework units'); });
+  });
+}
+function viewCourseworkUnit(main, d) {
+  ensureData(d);
+  const unitNo = new URLSearchParams(location.search).get('unit') || '';
+  main.innerHTML = screenHead('/app/coursework', 'Coursework Coach', 'Unit ' + unitNo, 'Loading…') +
+    '<div id="cw-zone">' + loadingHTML('unit criteria') + '</div>';
+  loadCatalog().then(catalog => {
+    const course = currentCourse(d, catalog);
+    if (course.level !== 'BTEC') {
+      $('#cw-zone').innerHTML = '<div class="card empty">The Coursework Coach is for BTEC assignments. ' +
+        '<a href="/app/coursework" data-link>Pick a BTEC subject</a>.</div>';
+      return null;
+    }
+    return loadCoursework(course).then(({ core, criteriaUnits }) => {
+      const zone = $('#cw-zone'); if (!zone) return;
+      const units = courseworkUnits(course, core);
+      const selected = units.find(u => String(u.number) === String(unitNo)) || units[0];
+      if (!selected) { zone.innerHTML = errorHTML('this unit'); return; }
+      const cu = critUnitFor(criteriaUnits, selected);
+      const gd = (core.gradeDescriptors || {}).internal_assignment || {};
+      const tickKey = code => courseKey(course) + '|U' + selected.number + '|' + code;
+      let openAim = 0;
+      trackActivity(d, 'coursework', 'Coursework — Unit ' + selected.number + ': ' + selected.title +
+        ' (' + courseLabel(course) + ')', '/app/coursework/unit?unit=' + selected.number,
+        { course: courseKey(course), unit: selected.number });
+      main.querySelector('.screen-head').outerHTML = screenHead('/app/coursework', 'Coursework Coach',
+        'Unit ' + selected.number + ': ' + selected.title, courseLabel(course));
       function draw() {
-        const cu = critUnit(selected);
-        const gd = (core.gradeDescriptors || {}).internal_assignment || {};
-        zone.innerHTML = `
-          <div class="card"><h2>${esc(courseLabel(course))}</h2>${suiteNote(course)}
-            <label for="cw-unit">Internal (coursework) unit</label>
-            <select id="cw-unit">${units.map(u =>
-              `<option value="${esc(u.number)}" ${String(u.number) === String(selected.number) ? 'selected' : ''}>
-                Unit ${esc(u.number)}: ${esc(u.title)}</option>`).join('')}</select>
-            ${selected.learningAims.length ? `<h3 class="mt">Learning aims</h3>
-              <ul>${selected.learningAims.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
-          </div>
+        const z = $('#cw-zone'); if (!z) return;
+        const total = cu ? flatCriteria(cu).length : 0;
+        const ticked = cu ? flatCriteria(cu).filter(c => d.criteriaTicks[tickKey(c.code)]).length : 0;
+        z.innerHTML = `
+          ${selected.learningAims && selected.learningAims.length ? `<div class="card">
+            <h2>Learning aims</h2><ul>${selected.learningAims.map(a => `<li>${esc(a)}</li>`).join('')}</ul></div>` : ''}
           <div class="card mt"><h2>Criteria checklist</h2>
-          ${cu ? cu.aims.map((a, ai) => `<div class="accordion ${ai === openAim ? 'open' : ''}">
+          ${cu ? `<p class="small">${ticked} of ${total} criteria ticked for this unit.</p>
+            <div class="bar" style="margin-bottom:14px"><i style="width:${total ? ticked / total * 100 : 0}%"></i></div>` +
+            cu.aims.map((a, ai) => `<div class="accordion ${ai === openAim ? 'open' : ''}">
             <button type="button" class="accordion-head" data-aim="${ai}" aria-expanded="${ai === openAim}">${esc(a.title)}
               <span class="accordion-chev" aria-hidden="true">▾</span></button>
             <div class="accordion-body"><div class="accordion-inner">` + a.criteria.map(c => {
-              const ticked = !!d.criteriaTicks[tickKey(selected, c.code)];
-              return `<div class="row"><span>
-                <input type="checkbox" data-tick="${esc(c.code)}" ${ticked ? 'checked' : ''} style="width:auto;margin-right:9px">
-                <span class="badge ${c.grade === 'D' ? '' : c.grade === 'M' ? 'amber' : ''}">${esc(c.code)}</span>
+              const isTicked = !!d.criteriaTicks[tickKey(c.code)];
+              const grade = String(c.grade || '').toUpperCase();
+              return `<div class="row crit-row"><span>
+                <input type="checkbox" data-tick="${esc(c.code)}" ${isTicked ? 'checked' : ''} aria-label="Tick ${esc(c.code)}">
+                <span class="badge grade-${grade.toLowerCase()}">${esc(c.code)}</span>
                 <strong style="color:var(--heading)">${esc(c.text)}</strong>
                 ${c.evidence ? `<br><span class="small">Evidence: ${esc(Array.isArray(c.evidence) ? c.evidence.join('; ') : c.evidence)}</span>` : ''}
                 ${c.examiner ? `<br><span class="small">Examiner notes: ${esc(c.examiner)}</span>` : ''}
                 ${c.failures ? `<br><span class="small">Common failures: ${esc(Array.isArray(c.failures) ? c.failures.join('; ') : c.failures)}</span>` : ''}
                 </span></div>`;
-            }).join('') + '</div></div></div>').join('') +
-            `<p class="small mt">${flatCriteria(cu).filter(c => d.criteriaTicks[tickKey(selected, c.code)]).length}
-              of ${flatCriteria(cu).length} criteria ticked for this unit.</p>`
+            }).join('') + '</div></div></div>').join('')
           : `<p>Detailed P/M/D criteria for this subject are being researched and checked right now.
               Until they land, use the grade descriptors — this is what separates the grades:</p>
              ${Object.entries(gd).map(([g, t]) => `<div class="row"><span>
@@ -4188,34 +4464,27 @@ function viewCoursework(main, d) {
               or rewrites your assessed work for you</strong> — it marks against the criteria like an examiner,
               and the writing stays yours. Always follow your college's rules on AI help with coursework.</p>
             <label for="cw-draft">Your draft</label>
-            <textarea id="cw-draft" placeholder="Paste your assignment draft for Unit ${esc(selected.number)} here…"></textarea>
-            <p class="mt sticky-actions"><button class="btn btn-grad" id="cw-check">Check my draft</button></p>
+            <textarea id="cw-draft" style="min-height:180px" placeholder="Paste your assignment draft for Unit ${esc(selected.number)} here…"></textarea>
+            <p class="mt sticky-actions"><button class="btn btn-grad btn-lg" id="cw-check">Check my draft</button></p>
             <div id="cw-result" class="mt"></div>
           </div>`;
-        zone.querySelectorAll('.accordion-head').forEach(h => h.onclick = () => {
+        z.querySelectorAll('.accordion-head').forEach(h => h.onclick = () => {
           const acc = h.closest('.accordion');
           const willOpen = !acc.classList.contains('open');
-          zone.querySelectorAll('.accordion.open').forEach(x => {
+          z.querySelectorAll('.accordion.open').forEach(x => {
             x.classList.remove('open');
             x.querySelector('.accordion-head').setAttribute('aria-expanded', 'false');
           });
           openAim = willOpen ? Number(h.dataset.aim) : -1;
           if (willOpen) { acc.classList.add('open'); h.setAttribute('aria-expanded', 'true'); }
         });
-        if (trackedUnit !== String(selected.number)) {
-          trackedUnit = String(selected.number);
-          trackActivity(d, 'coursework', 'Coursework — Unit ' + selected.number + ': ' + selected.title +
-            ' (' + courseLabel(course) + ')', '/app/coursework', { course: courseKey(course), unit: selected.number });
-        }
-        $('#cw-unit').onchange = e => {
-          selected = units.find(u => String(u.number) === e.target.value) || units[0];
-          openAim = 0;
+        z.querySelectorAll('[data-tick]').forEach(cb => cb.onchange = () => {
+          if (cb.checked) d.criteriaTicks[tickKey(cb.dataset.tick)] = true;
+          else delete d.criteriaTicks[tickKey(cb.dataset.tick)];
+          touchStreak(d); saveData(d);
+          const draftVal = ($('#cw-draft') || {}).value || '';
           draw();
-        };
-        zone.querySelectorAll('[data-tick]').forEach(cb => cb.onchange = () => {
-          d.criteriaTicks[tickKey(selected, cb.dataset.tick)] = cb.checked || undefined;
-          if (!cb.checked) delete d.criteriaTicks[tickKey(selected, cb.dataset.tick)];
-          touchStreak(d); saveData(d); draw();
+          const ta = $('#cw-draft'); if (ta) ta.value = draftVal;
         });
         $('#cw-check').onclick = async () => {
           const draft = $('#cw-draft').value.trim();
@@ -4242,7 +4511,6 @@ function viewCoursework(main, d) {
             if (r.ok && j && j.reply) reply = j.reply;
           } catch (err) { /* local fallback below */ }
           if (!reply) {
-            /* Local fallback: keyword coverage per criterion. Honest label. */
             const low = draft.toLowerCase();
             const lines = cu ? flatCriteria(cu).map(c => {
               const words = [...new Set(c.text.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/)
@@ -4252,162 +4520,24 @@ function viewCoursework(main, d) {
               return (covered ? '◐ Likely covered: ' : '○ No clear evidence yet: ') + c.code + ' — ' + c.text +
                 (hit.length ? ' (found: ' + hit.slice(0, 5).join(', ') + ')' : '');
             }) : ['Detailed criteria for this subject are still being checked — use the grade descriptors above and tick criteria off yourself.'];
-            reply = 'Local draft check (AI examiner switches on with the tutor API key — this is keyword coverage, not real marking):\n\n' +
+            reply = 'Local draft check (keyword coverage while the AI examiner is busy — not real marking):\n\n' +
               lines.join('\n') + '\n\nTick each criterion above only when you can point to the evidence in your draft.';
           }
-          result.innerHTML = `<div class="card fade-in"><h3>Feedback</h3><p style="white-space:pre-wrap">${esc(reply)}</p></div>`;
+          result.innerHTML = `<div class="card fade-in feedback-card"><h3>Feedback</h3>${mdHTML(reply)}</div>`;
           btnDone(checkBtn, 'Checked');
           addXP(d, 5); saveData(d);
         };
       }
       draw();
-    }).catch(() => { zone.innerHTML = errorHTML('coursework units'); });
-  });
-}
-
-/* ---------------- Set-Task Simulator ---------------- */
-function viewSetTasks(main, d) {
-  ensureData(d);
-  main.innerHTML = `
-    ${head('⏱️ Set-Task Simulator', 'Practise external set tasks the real way: Part A research and planning, then Part B write-up under the timer.')}
-    <div id="st-picker"></div>
-    <div id="st-zone" class="mt">${loadingHTML('set tasks')}</div>`;
-  let timer = null;
-  const stopTimer = () => { if (timer) { clearInterval(timer); timer = null; } };
-  mountCoursePicker($('#st-picker'), d, course => {
-    stopTimer();
-    const zone = $('#st-zone');
-    if (course.level !== 'BTEC') {
-      zone.innerHTML = `<div class="card empty">Set tasks are a BTEC external assessment.
-        Pick a BTEC subject above — for GCSE and A-level, timed practice lives in Quizzes.</div>`;
-      return;
-    }
-    zone.innerHTML = loadingHTML(course.subject + ' set tasks');
-    loadCourseData(course).then(({ core }) => {
-      const external = (core.units || []).filter(u => /external/i.test(u.assessment || ''));
-      const units = external.length ? external : (core.units || []);
-      if (!units.length) { zone.innerHTML = errorHTML('units for this subject'); return; }
-      /* Featured templates first where they exist. */
-      const featured = { business: [2, 6], 'applied-science': [3] }[course.slug] || [];
-      units.sort((a, b) => (featured.includes(Number(b.number)) ? 1 : 0) - (featured.includes(Number(a.number)) ? 1 : 0));
-      let selected = units[0];
-      let phase = 'setup', notes = '', answer = '', secondsLeft = 0;
-      function scenarioFor(u) {
-        const pool = (core.scenarios || []).filter(s => String(s.unit) === String(u.number));
-        return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
-      }
-      let scenario = scenarioFor(selected);
-      function fmt(s) { return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
-      function startTimer(mins, onDone) {
-        stopTimer();
-        secondsLeft = mins * 60;
-        const tick = () => {
-          const el = $('#st-clock');
-          if (el) el.textContent = '⏱️ ' + fmt(Math.max(0, secondsLeft));
-          if (secondsLeft <= 0) { stopTimer(); onDone(); return; }
-          secondsLeft--;
-        };
-        tick();
-        timer = setInterval(tick, 1000);
-      }
-      function draw() {
-        if (phase === 'setup') {
-          zone.innerHTML = `<div class="card"><h2>${esc(courseLabel(course))}</h2>${suiteNote(course)}
-            <label for="st-unit">External unit</label>
-            <select id="st-unit">${units.map(u =>
-              `<option value="${esc(u.number)}" ${String(u.number) === String(selected.number) ? 'selected' : ''}>
-                Unit ${esc(u.number)}: ${esc(u.title)}${featured.includes(Number(u.number)) ? ' ★' : ''}</option>`).join('')}</select>
-            ${selected.examTechnique ? `<p class="small mt">${esc(selected.examTechnique.split('\n').slice(0, 3).join(' '))}</p>` : ''}
-            <p class="small mt">Practice timings (shorter than the real supervised session — build up):
-              Part A planning, then Part B write-up with your Part A notes visible, like the real task.</p>
-            <label for="st-mins">Part A / Part B minutes</label>
-            <select id="st-mins"><option value="10,20">10 / 20 (quick)</option>
-              <option value="20,40" selected>20 / 40 (standard practice)</option>
-              <option value="30,60">30 / 60 (stretch)</option></select>
-            <p class="mt"><button class="btn btn-grad" id="st-start">Start Part A</button></p></div>`;
-          $('#st-unit').onchange = e => {
-            selected = units.find(u => String(u.number) === e.target.value) || units[0];
-            scenario = scenarioFor(selected); draw();
-          };
-          $('#st-start').onclick = () => {
-            const [a, b] = $('#st-mins').value.split(',').map(Number);
-            phase = 'partA'; notes = ''; answer = '';
-            draw();
-            startTimer(a, () => { phase = 'partB'; draw(); startTimer(b, () => { phase = 'mark'; draw(); }); });
-            zone.dataset.partB = b;
-          };
-          return;
-        }
-        if (phase === 'partA') {
-          zone.innerHTML = `<div class="card"><h2>Part A — research &amp; planning</h2>
-            <p class="small">Unit ${esc(selected.number)}: ${esc(selected.title)} · <strong id="st-clock" style="color:var(--heading)"></strong></p>
-            ${scenario ? `<h3 class="mt">${esc(scenario.title)}</h3><p>${esc(scenario.scenario)}</p>`
-              : `<p>Plan for a set task on: ${selected.learningAims.map(esc).join('; ')}</p>`}
-            <label for="st-notes">Your research notes &amp; plan (visible in Part B)</label>
-            <textarea id="st-notes" style="min-height:180px" placeholder="Key findings, structure, figures, decisions…">${esc(notes)}</textarea>
-            <p class="btn-row mt"><button class="btn btn-grad" id="st-to-b">Finish Part A → start Part B</button></p></div>`;
-          $('#st-notes').oninput = e => { notes = e.target.value; };
-          $('#st-to-b').onclick = () => {
-            phase = 'partB'; draw();
-            startTimer(Number(zone.dataset.partB || 40), () => { phase = 'mark'; draw(); });
-          };
-          return;
-        }
-        if (phase === 'partB') {
-          zone.innerHTML = `<div class="card"><h2>Part B — write-up</h2>
-            <p class="small">Unit ${esc(selected.number)}: ${esc(selected.title)} · <strong id="st-clock" style="color:var(--heading)"></strong></p>
-            ${scenario ? `<p><strong style="color:var(--heading)">${esc(scenario.title)}:</strong> ${esc(scenario.scenario)}</p>` : ''}
-            <details><summary><strong style="color:var(--heading)">Your Part A notes</strong></summary>
-              <p style="white-space:pre-wrap">${esc(notes || '(no notes)')}</p></details>
-            <label for="st-answer">Your write-up</label>
-            <textarea id="st-answer" style="min-height:260px" placeholder="Write your rationale / report / plan here, using your Part A research…">${esc(answer)}</textarea>
-            <p class="btn-row mt"><button class="btn btn-grad" id="st-finish">Finish &amp; self-mark</button></p></div>`;
-          $('#st-answer').oninput = e => { answer = e.target.value; };
-          $('#st-finish').onclick = () => { stopTimer(); phase = 'mark'; draw(); };
-          return;
-        }
-        /* self-mark */
-        const gd = core.gradeDescriptors || {};
-        const setTask = gd.external_set_task || gd.set_task || gd.externally_set_task || {};
-        const qs = (core.questions || []).filter(q =>
-          q.topic && String(q.topic).toLowerCase().includes('unit ' + selected.number)).slice(0, 6);
-        zone.innerHTML = `<div class="card"><h2>Self-mark — Unit ${esc(selected.number)}</h2>
-          <p class="small">Your write-up: ${answer.trim().split(/\s+/).filter(Boolean).length} words.
-            Mark honestly against the grade descriptors:</p>
-          ${Object.entries(setTask).map(([g, t]) => `<div class="row"><span>
-            <span class="badge ${g === 'Distinction' ? '' : g === 'Merit' ? 'amber' : ''}">${esc(g)}</span>
-            <span class="small">${esc(typeof t === 'string' ? t : JSON.stringify(t))}</span></span></div>`).join('')}
-          ${qs.length ? `<h3 class="mt">Marking points to check against</h3>` + qs.map(q =>
-            `<p><strong style="color:var(--heading)">${esc(q.stem)}</strong></p>
-             <ul>${q.markingPoints.map(m => `<li>${esc(m)}</li>`).join('')}</ul>`).join('') : ''}
-          <details><summary><strong style="color:var(--heading)">Your write-up</strong></summary>
-            <p style="white-space:pre-wrap">${esc(answer)}</p></details>
-          <p class="btn-row mt">
-            <button class="btn btn-ghost" id="st-weak">Below Pass — practise more</button>
-            <button class="btn btn-green" id="st-pass">Pass or above (+20 XP)</button>
-            <button class="btn btn-ghost" id="st-again">Run it again</button></p></div>`;
-        const finish = ok => {
-          recordOutcome(d, course, 'set-task', 'Unit ' + selected.number + ' set task: ' + selected.title,
-            'Unit ' + selected.number + ': ' + selected.title, ok);
-          if (ok) addXP(d, 20); else touchStreak(d);
-          saveData(d);
-          toast(ok ? '+20 XP — set task complete. ⏱️' : 'Logged — it will resurface in Wrong Answers.', 'success');
-          phase = 'setup'; draw();
-        };
-        $('#st-pass').onclick = () => finish(true);
-        $('#st-weak').onclick = () => finish(false);
-        $('#st-again').onclick = () => { phase = 'setup'; draw(); };
-      }
-      draw();
-    }).catch(() => { zone.innerHTML = errorHTML('set tasks'); });
-  });
+    });
+  }).catch(() => { const z = $('#cw-zone'); if (z) z.innerHTML = errorHTML('this unit'); });
 }
 
 /* ---------------- readiness by unit (dashboard) ---------------- */
 function readinessRows(d, course, core) {
   ensureData(d);
   const outcomes = Object.values(d.outcomes).filter(o => o.course === courseKey(course));
-  return core.topics.map(t => {
+  return core.topics.map((t, ti) => {
     const subTotal = t.subtopics.length;
     const subDone = t.subtopics.filter(st =>
       d.subtopicsDone.includes(course.level + ':' + course.slug + ':' + st.title)).length;
