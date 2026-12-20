@@ -249,6 +249,129 @@ function mountUnderline(container) {
 
 /* ---------------- UI/UX Tier 1 helpers ---------------- */
 const reducedMotion = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
+/* ---- Premium layer: vanilla ports of React Bits effects (rb* prefixed) ---- */
+function rbHoverOK() {
+  try { return matchMedia('(hover: hover) and (pointer: fine)').matches && !reducedMotion(); }
+  catch (e) { return false; }
+}
+/* SpotlightCard / MagicBento cursor edge-light (desktop hover only) */
+function rbSpotlight(root) {
+  if (!rbHoverOK() || !root) return;
+  root.querySelectorAll('.feature,.rb-subject,.continue-card').forEach(el => {
+    el.addEventListener('pointermove', e => {
+      const r = el.getBoundingClientRect();
+      el.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100) + '%');
+      el.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100) + '%');
+    });
+  });
+}
+/* CountUp: real numbers only, via existing animateCount */
+function rbCountUps(root) {
+  if (!root) return;
+  const els = [...root.querySelectorAll('[data-rb-count]')];
+  if (!els.length) return;
+  const run = el => animateCount(el, Number(el.dataset.rbCount) || 0);
+  if (reducedMotion() || !('IntersectionObserver' in window)) { els.forEach(run); return; }
+  const io = new IntersectionObserver(es => es.forEach(en => {
+    if (en.isIntersecting) { run(en.target); io.unobserve(en.target); }
+  }), { threshold: 0.4 });
+  els.forEach(el => io.observe(el));
+}
+/* RotatingText hero subjects */
+function rbRotating(el, words) {
+  if (!el || reducedMotion()) return;
+  let i = 0;
+  const tick = () => {
+    if (!el.isConnected) { clearInterval(timer); return; }
+    const b = el.querySelector('b'); if (!b) return;
+    b.classList.add('rb-out');
+    setTimeout(() => {
+      i = (i + 1) % words.length;
+      b.textContent = words[i];
+      b.classList.remove('rb-out'); b.classList.add('rb-in');
+      setTimeout(() => b.classList.remove('rb-in'), 500);
+    }, 320);
+  };
+  const timer = setInterval(tick, 2400);
+}
+/* CardSwap flashcard demo (landing) */
+function rbCardSwap(el) {
+  if (!el) return;
+  const cards = [
+    ['Biology · GCSE', 'What does the mitochondria do?', 'Releases energy from glucose in respiration — the cell\'s power station.', '#dcfce7', '#147a39'],
+    ['Business · BTEC', 'What does a Merit answer add?', 'Analysis: explain why, with evidence from the scenario — not just description.', '#fef3c7', '#92600a'],
+    ['Psychology · A-level', 'Define conformity.', 'A change in behaviour or belief due to real or imagined group pressure.', '#ede9fe', '#5b4bc4'],
+    ['Chemistry · GCSE', 'What is an exothermic reaction?', 'One that transfers energy to the surroundings — the temperature rises.', '#e0f2fe', '#0369a1']
+  ];
+  let order = cards.map((_, i) => i), timer = null;
+  const draw = () => {
+    el.innerHTML = order.map((ci, pos) => {
+      const c = cards[ci];
+      return `<div class="rb-fcard" style="z-index:${10 - pos};transform:translateY(${pos * 14}px) scale(${1 - pos * 0.045}) rotate(${pos * 1.6 - 1.6}deg);opacity:${pos > 2 ? 0 : 1}">
+        <span class="rb-tag" style="background:${c[3]};color:${c[4]}">${c[0]}</span>
+        <div class="rb-q">${c[1]}</div><div class="rb-a">${c[2]}</div>
+        <div class="rb-foot"><span>Flashcard</span><span>${ci + 1} / ${cards.length}</span></div></div>`;
+    }).join('');
+  };
+  const next = () => { order.push(order.shift()); draw(); };
+  draw();
+  el.onclick = next;
+  el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); next(); } };
+  if (!reducedMotion()) {
+    timer = setInterval(() => { if (!el.isConnected) { clearInterval(timer); return; } next(); }, 3600);
+    el.addEventListener('pointerenter', () => clearInterval(timer));
+  }
+}
+/* ClickSpark: one-shot celebration burst (deck finished / quiz >=70% only) */
+function rbClickSpark(anchorEl) {
+  if (!anchorEl || reducedMotion()) return;
+  const r = anchorEl.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + Math.min(r.height / 2, 90);
+  for (let i = 0; i < 14; i++) {
+    const sp = document.createElement('span');
+    sp.className = 'rb-spark';
+    const ang = (i / 14) * Math.PI * 2, dist = 70 + Math.random() * 70;
+    sp.style.left = cx + 'px'; sp.style.top = cy + 'px';
+    sp.style.setProperty('--dx', Math.cos(ang) * dist + 'px');
+    sp.style.setProperty('--dy', Math.sin(ang) * dist - 30 + 'px');
+    document.body.appendChild(sp);
+    setTimeout(() => sp.remove(), 760);
+  }
+}
+/* Show/hide password toggle (visual only; type=button, never submits) */
+function rbPwToggle(input) {
+  if (!input || !input.parentNode || input.dataset.rbPw) return;
+  input.dataset.rbPw = '1';
+  const wrap = document.createElement('span');
+  wrap.className = 'rb-pw-wrap';
+  input.parentNode.insertBefore(wrap, input);
+  wrap.appendChild(input);
+  const btn = document.createElement('button');
+  btn.type = 'button'; btn.className = 'rb-pw-toggle';
+  btn.setAttribute('aria-label', 'Show password'); btn.setAttribute('aria-pressed', 'false');
+  btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
+  btn.onclick = () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.setAttribute('aria-pressed', String(show));
+    btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    input.focus();
+  };
+  wrap.appendChild(btn);
+}
+/* ElasticSlider preview wiring (landing demo; onboarding has its own) */
+function rbElasticPreview(root) {
+  const slider = root && root.querySelector('[data-rb-elastic]');
+  if (!slider) return;
+  const out = root.querySelector('[data-rb-elastic-out]');
+  const paint = () => {
+    const pct = ((slider.value - slider.min) / (slider.max - slider.min)) * 100;
+    slider.style.setProperty('--fill', pct + '%');
+    if (out) out.textContent = slider.value + ' minutes a day';
+  };
+  slider.addEventListener('input', paint); paint();
+}
+
 /* Skeleton handoff: grey shapes matching content, never a bare text card. */
 function skeletonHTML(rows) {
   const n = rows || 3;
@@ -550,16 +673,19 @@ function viewLanding() {
   const signup = loggedIn ? '/app' : '/auth?mode=signup';
   app.innerHTML = `
   <div class="wrap">
-    <header class="nav">${logo()}<div class="nav-right">${themeBtn()}
+    <header class="nav" data-effect="PillNav GlassSurface">${logo()}<div class="nav-right">${themeBtn()}
       ${loggedIn
         ? `<a class="btn btn-green" href="/app" data-link>Dashboard</a>`
         : `<a class="btn btn-ghostnav nav-login" href="/auth?mode=login" data-link>Log in</a>
            <a class="btn btn-green" href="/auth?mode=signup" data-link>Sign up free</a>`}
     </div></header>
-    <section class="hero">
+    <section class="hero" data-effect="SoftAurora">
       <div class="hero-left">
         <span class="pill">${ICONS.sparkle}Built for GCSE, A-Level, AS Level &amp; BTEC</span>
-        <h1>Plan smarter. <span class="green">Revise faster.</span> Achieve more.</h1>
+        <h1 class="rb-blurtext" data-effect="BlurText"><span style="animation-delay:.05s">Plan</span> <span style="animation-delay:.15s">smarter.</span>
+        <span class="rb-grad-text" style="animation-delay:.3s">Revise</span> <span class="rb-grad-text" style="animation-delay:.42s">faster.</span>
+        <span style="animation-delay:.55s">Achieve</span> <span style="animation-delay:.65s">more.</span></h1>
+        <div class="rb-rot-line" data-effect="RotatingText" aria-label="Revise your subjects today">Revise <span class="rb-rot" id="rb-rot"><b>Biology</b></span> today.</div>
         <p class="sub">ReviseAI is the all-in-one revision platform for GCSE, A-Level, AS Level and BTEC.
         Personalised plans, AI flashcards, mock quizzes, an AI tutor, and friendly competition.</p>
         <div class="hero-ctas">
@@ -567,15 +693,77 @@ function viewLanding() {
           <a class="btn btn-outline btn-xl" href="/app" data-link>Open dashboard</a>
         </div>
         <p class="free-upfront">Everything free. No card, no paywall.</p>
-        <div class="ticks"><span><span class="tick-green">${ICONS.target}</span>Personalised plans</span><span><span class="tick-yellow">${ICONS.trophy}</span>Friend leaderboards</span><span><span class="tick-purple">${ICONS.brain}</span>AI tutor &amp; marking</span></div>
+        <div class="ticks"><span><span class="tick-green">${ICONS.check}</span>Everything free for now</span><span><span class="tick-green">${ICONS.check}</span>203 live courses</span><span><span class="tick-green">${ICONS.check}</span>No card needed</span></div>
       </div>
-      <div class="mascot-zone"><img src="${ASSETS.mascot}" alt="ReviseAI green brain mascot wearing glasses, with books and stars"></div>
+      <div class="mascot-zone"><img src="${ASSETS.mascot}" alt="ReviseAI green brain mascot wearing glasses, with books and stars">
+        <div class="rb-swap" id="rb-swap" data-effect="CardSwap" role="button" tabindex="0" aria-label="Flashcard demo. Activate to see the next card."></div>
+        <p class="rb-swap-hint">Tap the cards — this is how flashcards feel</p>
+      </div>
+    </section>
+    <section class="block" style="padding-top:8px" data-effect="CountUp">
+      <div class="rb-stats reveal">
+        <div class="rb-stat"><div class="rb-n"><span data-rb-count="203">0</span></div><p>live courses across GCSE, A-level and BTEC</p></div>
+        <div class="rb-stat"><div class="rb-n"><span data-rb-count="3">0</span></div><p>pathways, organised by exam board and subject</p></div>
+        <div class="rb-stat"><div class="rb-n"><em>Free</em></div><p>everything, for now — no paywalls or caps</p></div>
+      </div>
     </section>
     <section class="block" id="how">
       <h2>Everything you need, in <span class="green">one place</span></h2>
       <p class="lede">Four core tools. No setup. Start in seconds.</p>
-      <div class="grid4">
+      <div class="grid4" data-effect="MagicBento">
         ${features.map(f => `<article class="card feature reveal"><div class="tile ${f[0]}">${f[1]}</div><h3>${f[2]}</h3><p>${f[3]}</p></article>`).join('')}
+      </div>
+    </section>
+    <section class="block" id="subjects">
+      <p class="rb-eyebrow">Subjects</p>
+      <h2>Your subjects, <span class="green">your board.</span></h2>
+      <p class="lede">203 live courses organised by level, exam board and subject. A few examples:</p>
+      <div class="rb-subjects" data-effect="SpotlightCard">
+        ${[['Biology','GCSE and A-level, matched to your board\'s specification.','#dcfce7','#147a39','Bi'],
+           ['Business','BTEC and GCSE, including coursework criteria coaching.','#fef3c7','#92600a','Bu'],
+           ['Psychology','Topics, studies and exam technique, board by board.','#ede9fe','#5b4bc4','Ps'],
+           ['Chemistry','Formulas, required practicals and topic quizzes.','#e0f2fe','#0369a1','Ch'],
+           ['Applied Science','BTEC units with Pass, Merit and Distinction criteria.','#dcfce7','#147a39','Sc'],
+           ['Mathematics','Worked methods and questions by topic.','#ffe4e6','#9f1239','Ma']]
+          .map(x => `<a class="rb-subject reveal" href="${signup}" data-link><span class="rb-tile" style="background:${x[2]};color:${x[3]}">${x[4]}</span><h3>${x[0]}</h3><p>${x[1]}</p></a>`).join('')}
+      </div>
+    </section>
+    <section class="block" id="how-it-works">
+      <p class="rb-eyebrow">How it works</p>
+      <h2>Pick. Study. <span class="green">Track readiness.</span></h2>
+      <p class="lede">No setup marathon. Answer a few questions and your subjects are ready.</p>
+      <div class="rb-steps" data-effect="Stepper ScrollReveal">
+        <article class="rb-step reveal"><div class="rb-num">1</div><h3>Pick your subjects</h3><p>Choose your level, exam board and up to six subjects. Your first pick opens first.</p></article>
+        <article class="rb-step reveal"><div class="rb-num">2</div><h3>Study in short bursts</h3><p>Flashcards, lessons, quizzes by topic and an AI tutor when you get stuck.</p></article>
+        <article class="rb-step reveal"><div class="rb-num">3</div><h3>Fix what you got wrong</h3><p>Wrong answers resurface on a spaced schedule, and readiness shows your weakest units first.</p></article>
+      </div>
+    </section>
+    <section class="block">
+      <div class="rb-app-grid">
+        <div class="reveal" data-effect="ScrollReveal">
+          <p class="rb-eyebrow" style="text-align:left">Inside the app</p>
+          <h2 style="text-align:left">Continue where<br>you left off.</h2>
+          <p class="lede" style="text-align:left;margin:16px 0 0">Your dashboard keeps your streak, XP, due wrong answers and readiness by unit in one calm place.</p>
+          <div class="rb-dock" data-effect="Dock" aria-hidden="true"><span>Home</span><span>Cards</span><span>Learn</span><span>Quiz</span><span>Tutor</span></div>
+        </div>
+        <div class="rb-list reveal" data-effect="AnimatedList">
+          ${[['Continue flashcards','Your last deck, ready to flip','#dcfce7','#147a39','72%'],
+             ['Wrong answers due','Missed questions resurface in time','#fef3c7','#92600a','45%'],
+             ['Readiness by unit','Weakest units first, red / amber / green','#e0f2fe','#0369a1','58%'],
+             ['Coursework coach','BTEC criteria, checked against your draft','#ede9fe','#5b4bc4','64%']]
+            .map(x => `<div class="rb-row"><span class="rb-dot" style="background:${x[2]};color:${x[3]}">${ICONS.check}</span>
+              <span><b>${x[0]}</b><small>${x[1]}</small><span class="bar" style="display:block"><i style="width:${x[4]}"></i></span></span>
+              <span class="rb-go" aria-hidden="true">›</span></div>`).join('')}
+        </div>
+      </div>
+      <div class="card reveal" style="margin-top:28px" data-effect="Stepper ElasticSlider">
+        <h3>Set a daily goal you will actually keep</h3>
+        <p class="small">Little and often beats one big cram. Try the slider:</p>
+        <div class="rb-slider-row">
+          <label for="rb-goal-demo"><span>Daily goal</span><output data-rb-elastic-out>20 minutes a day</output></label>
+          <input class="rb-slider" id="rb-goal-demo" data-rb-elastic type="range" min="10" max="60" step="10" value="20" aria-label="Daily goal preview in minutes">
+          <div class="rb-slider-ticks"><span>10</span><span>20</span><span>30</span><span>40</span><span>50</span><span>60</span></div>
+        </div>
       </div>
     </section>
     <section class="block">
@@ -586,6 +774,21 @@ function viewLanding() {
         <div class="free-cta"><a class="btn btn-grad btn-lg" href="${signup}" data-link>Start revising — it's free</a></div>
       </div>
     </section>
+    <section class="block" id="faq">
+      <p class="rb-eyebrow">Questions</p>
+      <h2>Before you <span class="green">start</span></h2>
+      <p class="lede">The honest answers, up front.</p>
+      <div data-effect="FadeContent">
+        <details class="rb-faq reveal"><summary>Is ReviseAI really free?</summary>
+          <p>Yes — everything is free for now. No card, no paywall, no caps on flashcards, quizzes or the AI tutor.</p></details>
+        <details class="rb-faq reveal"><summary>Which levels and boards are covered?</summary>
+          <p>GCSE, A-level and BTEC, organised by exam board and subject across 203 live courses. Pick your board during setup so lessons match your specification.</p></details>
+        <details class="rb-faq reveal"><summary>How does the BTEC coursework coach work?</summary>
+          <p>It checks your draft against your unit's actual Pass, Merit and Distinction criteria and tells you what is met, what is not yet, and the next fix. It never writes your assessed work for you.</p></details>
+        <details class="rb-faq reveal"><summary>Who can use ReviseAI?</summary>
+          <p>Students aged 13 and over. Setup asks your age, year, board and subjects so your revision is ready straight away.</p></details>
+      </div>
+    </section>
     <section class="block closing">
       <div class="closing-card reveal">
         <h2>Plan smarter. Revise faster. Achieve more.</h2>
@@ -593,8 +796,14 @@ function viewLanding() {
         <a class="btn btn-yellow btn-xl" href="${signup}" data-link>Get started — it's free</a>
       </div>
     </section>
-    <footer>ReviseAI — Plan smarter. Revise faster. Achieve more. © 2026</footer>
+    <footer><div style="display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;text-align:left">
+      <span><strong style="color:var(--heading)">ReviseAI</strong><br>Plan smarter. Revise faster. Achieve more.</span>
+      <span>GCSE · A-level · BTEC<br>203 live courses · Everything free for now</span>
+      <span>© 2026 ReviseAI</span></div></footer>
   </div>`;
+  rbSpotlight(app); rbCountUps(app); rbElasticPreview(app);
+  rbRotating($('#rb-rot'), ['Biology', 'Business', 'Psychology', 'Chemistry', 'Maths', 'History']);
+  rbCardSwap($('#rb-swap'));
   /* Item 22: scroll-reveal stagger, landing only, once. Content is visible
      by default; the hidden state is only added by JS when IO exists and
      motion is allowed, so no-JS / reduced-motion never hides anything. */
@@ -642,7 +851,7 @@ function viewAuth() {
       <main class="auth-main"><div class="auth-inner">
         <div class="auth-head">
           <img src="${ASSETS.logo}" alt="ReviseAI">
-          <h1>Check your email 📩</h1>
+          <h1>Check your email</h1>
           <p>We've sent a confirmation link to <strong>${esc(checkEmail)}</strong>.</p>
         </div>
         <div class="auth-form">
@@ -678,7 +887,7 @@ function viewAuth() {
         <div class="auth-head">
           <img src="${ASSETS.logo}" alt="ReviseAI">
           <h1>${signup ? 'Join ReviseAI' : 'Welcome back'}</h1>
-          <p>${signup ? 'Plan smarter. Revise faster. Achieve more.' : 'Pick up where you left off 🔥'}</p>
+          <p>${signup ? 'Plan smarter. Revise faster. Achieve more.' : 'Pick up where you left off.'}</p>
         </div>
         <form class="auth-form" id="auth-form" novalidate>
           ${signup ? `<div class="field"><label for="f-name">What's your name?</label><input id="f-name" name="name" type="text" autocomplete="name" required maxlength="50" placeholder="Alex" aria-describedby="err-name"><p class="field-msg" id="err-name" role="alert"></p></div>` : ''}
@@ -737,6 +946,7 @@ function viewAuth() {
       el.addEventListener('blur', fn);
       el.addEventListener('input', () => { if (el.classList.contains('invalid') || sel === '#f-pass') fn(); });
     });
+    rbPwToggle($('#f-pass'));
     const nr = $('#notice-resend');
     if (nr) nr.onclick = e => resend(notice.resendEmail, e.target);
     $('#switch').onclick = () => {
@@ -960,21 +1170,33 @@ function mountSearch(root, d) {
 }
 
 /* ---------------- logged-in app ---------------- */
+const RB_NAV_ICONS = {
+  home: icon('<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/>'),
+  target: ICONS.target, layers: ICONS.layers, book: ICONS.openBook, sparkle: ICONS.sparkle,
+  help: icon('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.8.3-.9 1-.9 1.7"/><circle cx="12" cy="17" r=".6"/>'),
+  pen: icon('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'),
+  clock: icon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  trophy: ICONS.trophy,
+  user: icon('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>'),
+  menu: icon('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+  search: icon('<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>'),
+  logout: icon('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/>')
+};
 const NAV = [
-  ['/app', '🏠', 'Dashboard'], ['/app/planner', '🎯', 'Exam Ready'],
-  ['/app/flashcards', '🃏', 'Flashcards'], ['/app/learn', '📚', 'Learn'],
-  ['/app/tutor', '🤖', 'AI Tutor'], ['/app/quizzes', '❓', 'Quizzes'],
-  ['/app/coursework', '📝', 'Coursework Coach'], ['/app/set-tasks', '⏱️', 'Set Tasks'],
-  ['/app/friends', '🏆', 'Friends']
+  ['/app', RB_NAV_ICONS.home, 'Dashboard'], ['/app/planner', RB_NAV_ICONS.target, 'Exam Ready'],
+  ['/app/flashcards', RB_NAV_ICONS.layers, 'Flashcards'], ['/app/learn', RB_NAV_ICONS.book, 'Learn'],
+  ['/app/tutor', RB_NAV_ICONS.sparkle, 'AI Tutor'], ['/app/quizzes', RB_NAV_ICONS.help, 'Quizzes'],
+  ['/app/coursework', RB_NAV_ICONS.pen, 'Coursework Coach'], ['/app/set-tasks', RB_NAV_ICONS.clock, 'Set Tasks'],
+  ['/app/friends', RB_NAV_ICONS.trophy, 'Friends']
 ];
 const BOTTOM_NAV = [
-  ['/app', '🏠', 'Dashboard'], ['/app/flashcards', '🃏', 'Flashcards'],
-  ['/app/learn', '📚', 'Learn'], ['/app/quizzes', '❓', 'Quizzes']
+  ['/app', RB_NAV_ICONS.home, 'Dashboard'], ['/app/flashcards', RB_NAV_ICONS.layers, 'Flashcards'],
+  ['/app/learn', RB_NAV_ICONS.book, 'Learn'], ['/app/quizzes', RB_NAV_ICONS.help, 'Quizzes']
 ];
 const MORE_NAV = [
-  ['/app/planner', '🎯', 'Exam Ready planner'], ['/app/tutor', '🤖', 'AI Tutor'],
-  ['/app/coursework', '📝', 'Coursework Coach'], ['/app/set-tasks', '⏱️', 'Set Tasks'],
-  ['/app/friends', '🏆', 'Friends'], ['/app/account', '👤', 'Account']
+  ['/app/planner', RB_NAV_ICONS.target, 'Exam Ready planner'], ['/app/tutor', RB_NAV_ICONS.sparkle, 'AI Tutor'],
+  ['/app/coursework', RB_NAV_ICONS.pen, 'Coursework Coach'], ['/app/set-tasks', RB_NAV_ICONS.clock, 'Set Tasks'],
+  ['/app/friends', RB_NAV_ICONS.trophy, 'Friends'], ['/app/account', RB_NAV_ICONS.user, 'Account']
 ];
 function viewApp(path) {
   const u = currentUser();
@@ -986,7 +1208,7 @@ function viewApp(path) {
   app.innerHTML = `
   <div class="app-shell">
     <aside class="side">${logo()}<nav>${links}
-      <a href="/app/account" data-link class="${path === '/app/account' ? 'active' : ''}"><span>👤</span>Account</a></nav>
+      <a href="/app/account" data-link class="${path === '/app/account' ? 'active' : ''}"><span>${RB_NAV_ICONS.user}</span>Account</a></nav>
       <div class="who"><a href="/app/account" data-link style="padding:0"><strong style="color:var(--heading)">${esc(u.name)}</strong></a><br>${esc(u.email)}
         <p><button class="btn btn-ghost btn-sm" id="logout">Log out</button> ${themeBtn()}</p></div>
     </aside>
@@ -994,22 +1216,22 @@ function viewApp(path) {
       <header class="app-top">
         <span class="app-top-logo">${logo()}</span>
         <div class="search-wrap" id="search-box">
-          <button type="button" class="icon-btn" id="search-toggle" aria-label="Search subjects and topics" aria-expanded="false">🔍</button>
+          <button type="button" class="icon-btn" id="search-toggle" aria-label="Search subjects and topics" aria-expanded="false">${RB_NAV_ICONS.search}</button>
           <input id="search-input" type="search" placeholder="Search subjects, topics, criteria…" aria-label="Search subjects and topics" autocomplete="off">
           <div class="search-results" id="search-results"></div>
         </div>
       </header>
       <main class="main" id="main"></main>
     </div>
-    <nav class="bottom-nav" aria-label="Main">${BOTTOM_NAV.map(n =>
-      `<a href="${n[0]}" data-link class="${path === n[0] ? 'active' : ''}"><span style="font-size:19px">${n[1]}</span>${n[2]}</a>`).join('')}
+    <nav class="bottom-nav" aria-label="Main" data-effect="GlassSurface GooeyNav">${BOTTOM_NAV.map(n =>
+      `<a href="${n[0]}" data-link class="${path === n[0] ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
       <button type="button" class="more-btn ${inMore ? 'active' : ''}" id="more-btn" aria-haspopup="true" aria-expanded="false">
-        <span style="font-size:19px">☰</span>More</button>
+        <span>${RB_NAV_ICONS.menu}</span>More</button>
     </nav>
     <div class="more-sheet" id="more-sheet" hidden role="menu" aria-label="More">
       <div class="sheet-handle" aria-hidden="true"></div>
       ${MORE_NAV.map(n => `<a href="${n[0]}" data-link role="menuitem" class="${path === n[0] ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
-      <button type="button" class="more-logout" id="logout-more">🚪 Log out</button>
+      <button type="button" class="more-logout" id="logout-more"><span>${RB_NAV_ICONS.logout}</span>Log out</button>
     </div>
   </div>`;
   mountSearch(app, d);
@@ -1061,7 +1283,7 @@ function viewDashboard(main, u, d) {
   const max = Math.max.apply(null, d.activity.concat([10]));
   const bars = d.activity.map((v, i) => {
     const h = Math.round((v / max) * 110) + 4;
-    return `<g><rect x="${18 + i * 52}" y="${130 - h}" width="34" height="${h}" rx="8" fill="${i === 6 ? '#22C55E' : '#38BDF8'}"/>
+    return `<g><rect x="${18 + i * 52}" y="${130 - h}" width="34" height="${h}" rx="8" fill="${i === 6 ? '#1a9e4b' : 'rgba(120,120,128,.45)'}"/>
       <text x="${35 + i * 52}" y="150" text-anchor="middle" font-size="12" fill="currentColor">${days[i]}</text>
       <text x="${35 + i * 52}" y="${122 - h}" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">${v}</text></g>`;
   }).join('');
@@ -1071,8 +1293,8 @@ function viewDashboard(main, u, d) {
   const la = d.lastActivity;
   const dueCount = dueItems(d, null, null).length;
   main.innerHTML = `
-    ${head('Hey, ' + esc(u.name.split(' ')[0]) + ' 👋', 'Here is your revision at a glance. Keep the streak alive.')}
-    <p class="small" id="sync-indicator">${esc(syncStatusLabel())}</p>
+    ${head('Hey, ' + esc(u.name.split(' ')[0]), 'Here is your revision at a glance. Keep the streak alive.')}
+    <p class="small"><span class="sync-pill" id="sync-indicator">${esc(syncStatusLabel())}</span></p>
     <div class="card continue-card">
       <h2>${la ? 'Continue where you left off' : 'Ready when you are'}</h2>
       <p>${la ? esc(la.label) : 'Pick a subject and start your first lesson, deck or quiz — everything is free.'}
@@ -1086,10 +1308,10 @@ function viewDashboard(main, u, d) {
       </p>
     </div>
     <div class="stats mt">
-      <div class="card stat"><div class="num">🔥 <span data-count-key="streak">0</span></div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ❄️ ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
-      <div class="card stat"><div class="num">⭐ <span data-count-key="xp">0</span></div><div class="lbl">Total XP</div></div>
-      <div class="card stat"><div class="num">🃏 ${d.decks.reduce((n, x) => n + x.cards.length, 0)}</div><div class="lbl">Flashcards</div></div>
-      <div class="card stat"><div class="num">${nextExam ? '📅 ' + daysLeft : '📅 —'}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'No exam set'}</div></div>
+      <div class="card stat"><div class="num"><span data-count-key="streak">0</span></div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ❄️ ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
+      <div class="card stat"><div class="num"><span data-count-key="xp">0</span></div><div class="lbl">Total XP</div></div>
+      <div class="card stat"><div class="num">${d.decks.reduce((n, x) => n + x.cards.length, 0)}</div><div class="lbl">Flashcards</div></div>
+      <div class="card stat"><div class="num">${nextExam ? daysLeft : '—'}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'No exam set'}</div></div>
     </div>
     <div class="grid2">
       <div class="card"><h2>Progress this week (XP)</h2>
@@ -1108,9 +1330,10 @@ function viewDashboard(main, u, d) {
           : '<p>No exams yet. Add one and we will build your plan around the date.</p>'}
         <p class="btn-row"><a class="btn btn-ghost btn-sm" href="/app/planner" data-link>Open Exam Ready</a></p></div>
     </div>
-    <p class="mt btn-row"><a class="btn btn-ghost btn-sm" href="/app/account" data-link>👤 My account</a>
+    <p class="mt btn-row"><a class="btn btn-ghost btn-sm" href="/app/account" data-link>My account</a>
     <button class="btn btn-ghost btn-sm" id="logout2">Log out</button> ${themeBtn()}</p>`;
   $('#logout2').onclick = logout;
+  rbSpotlight(main);
   animateCount(main.querySelector('[data-count-key="streak"]'), d.streak);
   animateCount(main.querySelector('[data-count-key="xp"]'), d.xp);
   /* streak repair + readiness (real data, honest empty state) */
@@ -1158,7 +1381,7 @@ function viewPlanner(main, d) {
   const today = new Date().toISOString().slice(0, 10);
   let course = null;
   main.innerHTML = `
-    ${head('🎯 Exam Ready', 'Tell us the exam date. We build the plan backwards from it, using your real subject topics.')}
+    ${head('Exam Ready', 'Tell us the exam date. We build the plan backwards from it, using your real subject topics.')}
     <div id="planner-picker"></div>
     <div class="card mt"><h2>Add an exam</h2>
       <form id="exam-form">
@@ -1409,6 +1632,7 @@ function viewFlashcards(main, d) {
         <p class="btn-row" style="justify-content:center">
           <button class="btn btn-green" id="again">Study again</button>
           <button class="btn btn-ghost" id="close-study">Close</button></p></div>`;
+      rbClickSpark(zone.querySelector('.card'));
       $('#again').onclick = () => { study.idx = 0; study.flipped = false; drawStudy(); };
       $('#close-study').onclick = () => { study = null; drawStudy(); drawDecks(); };
       return;
@@ -1417,7 +1641,7 @@ function viewFlashcards(main, d) {
     zone.innerHTML = `
       <p class="small"><strong style="color:var(--heading)">${esc(study.deck.title)}</strong> · card ${study.idx + 1} of ${cards.length}</p>
       <div class="bar" style="margin-bottom:14px"><i style="width:${(study.idx / cards.length) * 100}%"></i></div>
-      <div class="card flash" id="flash-card" role="button" tabindex="0" aria-label="Flashcard, tap to flip">
+      <div class="card flash rb-flip-in" id="flash-card" role="button" tabindex="0" aria-label="Flashcard, tap to flip" data-effect="Stack">
         <div class="q">${esc(study.flipped ? c.a : c.q)}</div>
         <div class="hint">${study.flipped ? 'Answer' : 'Tap card to flip'}</div>
       </div>
@@ -1541,7 +1765,7 @@ function viewFlashcards(main, d) {
 function viewLearn(main, d) {
   d.subtopicsDone = d.subtopicsDone || [];
   main.innerHTML = `
-    ${head('📚 Learn', 'Real lessons for your subject and exam board. Finish a topic for +15 XP.')}
+    ${head('Learn', 'Real lessons for your subject and exam board. Finish a topic for +15 XP.')}
     <div id="learn-picker"></div>
     <div id="learn-zone" class="mt">${loadingHTML('lessons')}</div>`;
   mountCoursePicker($('#learn-picker'), d, course => {
@@ -1681,7 +1905,7 @@ function backendTutorReply(core, course, q) {
 
 function viewTutor(main, d) {
   main.innerHTML = `
-    ${head('🤖 AI Tutor', 'Ask, get marked, improve. AI answers are grounded in your subject notes when the AI key is switched on.')}
+    ${head('AI Tutor', 'Ask, get marked, improve. AI answers are grounded in your subject notes when the AI key is switched on.')}
     <div id="tutor-picker"></div>
     <div class="card mt">
       <div class="chat" id="chat">
@@ -1725,7 +1949,8 @@ function viewTutor(main, d) {
     if (!text) return;
     bubble(text, true);
     $('#t-input').value = '';
-    const thinking = bubble('Thinking…', false);
+    const thinking = bubble('', false);
+    thinking.innerHTML = '<span class="rb-typing" data-effect="TextType" aria-label="Thinking"><i></i><i></i><i></i></span>';
     let reply = null;
     let core = null;
     if (course) { try { core = (await loadCourseData(course)).core; } catch (err) {} }
@@ -1759,7 +1984,7 @@ function viewTutor(main, d) {
 function viewQuizzes(main, d) {
   let state = null, course = null;
   main.innerHTML = `
-    ${head('❓ Quizzes', '10 questions from your subject. Write your answer, reveal the marking points, mark yourself honestly.')}
+    ${head('Quizzes', '10 questions from your subject. Write your answer, reveal the marking points, mark yourself honestly.')}
     <div id="quiz-picker"></div>
     <div id="quiz-zone" class="mt"></div>
     <div class="card mt"><h2>Past scores</h2><div id="score-list"></div></div>`;
@@ -1850,6 +2075,7 @@ function viewQuizzes(main, d) {
         <p class="btn-row" style="justify-content:center">
           <button class="btn btn-green" id="retry">New quiz</button>
           <a class="btn btn-ghost" href="/app/learn" data-link>Review lessons</a></p></div>`;
+      if (pct >= 70) rbClickSpark(zone.querySelector('.card'));
       $('#retry').onclick = () => { state = null; draw(); };
       return;
     }
@@ -1928,7 +2154,7 @@ function viewFriends(main, u, d) {
     };
   }
   main.innerHTML = `
-    ${head('🏆 Friends & leaderboard', 'Friendly competition: climb the board with XP from flashcards, lessons and quizzes.')}
+    ${head('Friends & leaderboard', 'Friendly competition: climb the board with XP from flashcards, lessons and quizzes.')}
     <div class="grid2">
       <div class="card"><h2>Leaderboard</h2><div id="avatar-holder"></div><div id="board">${boardHTML([[u.name, d.xp, true]])}</div>
         <p class="small mt" id="board-note">${backendOn()
@@ -2115,7 +2341,7 @@ const flatCriteria = unit => unit.aims.flatMap(a => a.criteria.map(c => ({ ...c,
 function viewCoursework(main, d) {
   ensureData(d);
   main.innerHTML = `
-    ${head('📝 Coursework Coach', 'Your BTEC assignment criteria, unit by unit — what Pass, Merit and Distinction actually need, and a draft check against them. Free, like everything here.')}
+    ${head('Coursework Coach', 'Your BTEC assignment criteria, unit by unit — what Pass, Merit and Distinction actually need, and a draft check against them. Free, like everything here.')}
     <div id="cw-picker"></div>
     <div id="cw-zone" class="mt">${loadingHTML('coursework units')}</div>`;
   mountCoursePicker($('#cw-picker'), d, course => {
@@ -2478,6 +2704,7 @@ function viewOnboarding(d, redo) {
     return s;
   }
   let stepIdx = 0;
+  let rbObDir = 1; /* premium: direction-aware step transition */
   const stepKey = () => steps()[Math.min(stepIdx, steps().length - 1)];
 
   function valid(key) {
@@ -2595,6 +2822,17 @@ function viewOnboarding(d, redo) {
             data-course="${esc(k)}" data-label="${esc(c.subject)}">${esc(c.subject)}</button>`;
         }).join('') + '</div>';
     }
+    if (key === 'daily') {
+      const vals = [10, 20, 30, 60];
+      const cur = ans.dailyGoalMins || 20;
+      const idx = Math.max(0, vals.indexOf(cur));
+      return `<div class="rb-slider-row" data-effect="ElasticSlider">
+        <label for="ob-daily"><span>Daily goal</span><output id="ob-daily-out">${cur} minutes a day</output></label>
+        <input class="rb-slider" id="ob-daily" type="range" min="0" max="3" step="1" value="${idx}"
+          aria-label="Daily goal in minutes" style="--fill:${idx / 3 * 100}%">
+        <div class="rb-slider-ticks"><span>10</span><span>20</span><span>30</span><span>60</span></div>
+        <p class="small mt">Drag to choose. You can change this later.</p></div>`;
+    }
     const sel = selectedValue(key);
     return optionsFor(key).map(o =>
       `<button type="button" class="option ob-opt ${sel === o ? 'right' : ''}" data-val="${esc(o)}">${esc(o)}</button>`).join('');
@@ -2610,9 +2848,12 @@ function viewOnboarding(d, redo) {
     <div class="auth-shell"><div class="wrap">
       <div class="auth-top"><span class="back">${logo()}</span>${themeBtn()}</div>
     </div>
-      <main class="auth-main"><div class="auth-inner">
-        <div class="bar" aria-label="Setup progress"><i style="width:${pct}%"></i></div>
-        <p class="small mt">Step ${stepIdx + 1} of ${all.length}</p>
+      <main class="auth-main"><div class="auth-inner ${rbObDir >= 0 ? 'rb-step-in-r' : 'rb-step-in-l'}">
+        <div class="rb-stepper" data-effect="Stepper" role="progressbar" aria-label="Setup progress"
+          aria-valuemin="1" aria-valuemax="${all.length}" aria-valuenow="${stepIdx + 1}">
+          ${all.map((_, i) => `<span class="rb-step-seg ${i < stepIdx ? 'rb-done' : i === stepIdx ? 'rb-current' : ''}"><i></i></span>`).join('')}
+        </div>
+        <p class="small">Step ${stepIdx + 1} of ${all.length}</p>
         <div class="auth-head">
           <img src="${ASSETS.mascot}" alt="">
           <h1>${esc(TITLES[key][0])}</h1>
@@ -2633,6 +2874,21 @@ function viewOnboarding(d, redo) {
         </div>
       </div></main>
     </div>`;
+    const dailySlider = $('#ob-daily');
+    if (dailySlider) {
+      const vals = [10, 20, 30, 60];
+      if (!ans.dailyGoalMins) ans.dailyGoalMins = vals[Number(dailySlider.value)];
+      const nextBtn = $('#ob-next');
+      if (nextBtn && valid(key)) nextBtn.disabled = false;
+      dailySlider.oninput = () => {
+        const v = vals[Number(dailySlider.value)];
+        ans.dailyGoalMins = v;
+        dailySlider.style.setProperty('--fill', (Number(dailySlider.value) / 3 * 100) + '%');
+        const out = $('#ob-daily-out');
+        if (out) out.textContent = v + ' minutes a day';
+        if (nextBtn) nextBtn.disabled = false;
+      };
+    }
     const ageInput = $('#ob-age');
     if (ageInput) {
       ageInput.oninput = () => { ans.age = ageInput.value; draw(); const el = $('#ob-age'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); };
@@ -2653,14 +2909,14 @@ function viewOnboarding(d, redo) {
       draw();
     });
     const back = $('#ob-back');
-    if (back) back.onclick = () => { stepIdx = Math.max(0, stepIdx - 1); draw(); };
+    if (back) back.onclick = () => { rbObDir = -1; stepIdx = Math.max(0, stepIdx - 1); draw(); };
     $('#ob-next').onclick = () => {
       if (!valid(key)) return;
       if (last) return finish();
-      stepIdx++; draw(); window.scrollTo(0, 0);
+      rbObDir = 1; stepIdx++; draw(); window.scrollTo(0, 0);
     };
     const skipStep = $('#ob-skip-step');
-    if (skipStep) skipStep.onclick = () => { if (last) return finish(); stepIdx++; draw(); };
+    if (skipStep) skipStep.onclick = () => { if (last) return finish(); rbObDir = 1; stepIdx++; draw(); };
     const skip = $('#ob-skip');
     if (skip) skip.onclick = skipSetup;
     const cancel = $('#ob-cancel');
@@ -2688,7 +2944,7 @@ function viewAccount(main, u, d) {
     ['XP / streak', d.xp + ' XP · ' + d.streak + ' day streak']
   ];
   main.innerHTML = `
-    ${head('👤 My account', 'Your login details and everything saved to your account.')}
+    ${head('My account', 'Your login details and everything saved to your account.')}
     <div class="grid2">
       <div class="card"><h2>Your details</h2>
         <form id="name-form">
@@ -2746,6 +3002,7 @@ function viewAccount(main, u, d) {
       el.textContent = syncStatusLabel();
     });
   }
+  rbPwToggle($('#a-pass')); rbPwToggle($('#a-pass2'));
   $('#name-form').onsubmit = async e => {
     e.preventDefault();
     const name = $('#a-name').value.trim();
@@ -2861,6 +3118,7 @@ function viewSetPassword() {
       </form>
     </div></main>
   </div>`;
+  rbPwToggle($('#r-pass')); rbPwToggle($('#r-pass2'));
   $('#reset-form').onsubmit = async e => {
     e.preventDefault();
     const p1 = $('#r-pass').value, p2 = $('#r-pass2').value;
