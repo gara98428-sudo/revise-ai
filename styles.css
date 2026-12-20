@@ -854,3 +854,143 @@ details summary{list-style:none;cursor:pointer}
 details summary::-webkit-details-marker{display:none}
 details summary::after{content:"›";float:right;font-size:22px;line-height:1;color:var(--primary);transform:rotate(90deg);transition:transform .3s cubic-bezier(.32,.72,0,1)}
 details[open] summary::after{transform:rotate(-90deg)}
+
+/* ===== Inner-app motion system (fix pass) =====
+   Homepage untouched except press feedback + view transitions. */
+:root{--rb-press:cubic-bezier(.23,1,.32,1);--rb-ios:cubic-bezier(.32,.72,0,1)}
+*{-webkit-tap-highlight-color:transparent}
+button,a,.chip,.option,.row,.search-hit,.card{touch-action:manipulation}
+/* 2. Press feedback everywhere, <160ms */
+.btn,.chip,.option,.icon-btn,.search-hit,.bottom-nav a,.bottom-nav .more-btn,
+.side a,.more-sheet a,.more-sheet .more-logout,.mini-btn,.swipe-act,.toast-action{
+  transition:transform .12s var(--rb-press),background-color .18s ease,color .18s ease,border-color .18s ease,opacity .18s ease}
+.btn:active,.chip:active,.option:active,.icon-btn:active,.search-hit:active,
+.bottom-nav a:active,.bottom-nav .more-btn:active,.side a:active,.more-sheet a:active,
+.mini-btn:active,.swipe-act:active{transform:scale(.97)}
+.card .row:active{transform:scale(.995)}
+.option.right,.chip.active{transition:transform .28s var(--rb-ios),background-color .2s ease,border-color .2s ease}
+.option{position:relative}
+.option.right::after{content:"";position:absolute;right:18px;top:50%;width:9px;height:16px;
+  border:solid var(--primary);border-width:0 3px 3px 0;border-radius:2px;
+  transform:translateY(-62%) rotate(45deg) scale(1);animation:rb-check-pop .3s var(--rb-ios)}
+@keyframes rb-check-pop{from{transform:translateY(-62%) rotate(45deg) scale(.4);opacity:0}}
+/* 1. View transitions: direction-aware push/pop, tab crossfade */
+html[data-rb-nav]::view-transition-old(root),
+html[data-rb-nav]::view-transition-new(root){animation-duration:.28s;animation-timing-function:var(--rb-ios);clip-path:none}
+html[data-rb-nav="forward"]::view-transition-old(root){animation-name:rb-vt-out-l}
+html[data-rb-nav="forward"]::view-transition-new(root){animation-name:rb-vt-in-r}
+html[data-rb-nav="back"]::view-transition-old(root){animation-name:rb-vt-out-r}
+html[data-rb-nav="back"]::view-transition-new(root){animation-name:rb-vt-in-l}
+html[data-rb-nav="fade"]::view-transition-old(root){animation-name:rb-vt-fade-out}
+html[data-rb-nav="fade"]::view-transition-new(root){animation-name:rb-vt-fade-in}
+@keyframes rb-vt-in-r{from{opacity:.4;transform:translateX(36px)}to{opacity:1;transform:none}}
+@keyframes rb-vt-out-l{from{opacity:1;transform:none}to{opacity:.55;transform:translateX(-18px)}}
+@keyframes rb-vt-in-l{from{opacity:.4;transform:translateX(-36px)}to{opacity:1;transform:none}}
+@keyframes rb-vt-out-r{from{opacity:1;transform:none}to{opacity:.55;transform:translateX(18px)}}
+@keyframes rb-vt-fade-in{from{opacity:.25}to{opacity:1}}
+@keyframes rb-vt-fade-out{from{opacity:1}to{opacity:.25}}
+/* 3. Gliding tab pill (FLIP) */
+.rb-pill-nav{position:relative}
+.rb-tab-pill{position:absolute;left:0;top:0;z-index:0;border-radius:20px;pointer-events:none;
+  background:rgba(26,158,75,.14);will-change:transform}
+html[data-theme="dark"] .rb-tab-pill{background:rgba(48,196,94,.18)}
+.bottom-nav.rb-pill-nav a,.bottom-nav.rb-pill-nav .more-btn,
+.side nav.rb-pill-nav a{position:relative;z-index:1}
+.bottom-nav a.active,.bottom-nav .more-btn.active,.side a.active{background:transparent}
+/* 4. Staggered entry, capped, once per view */
+.rb-stagger-in{animation:rb-stagger .34s var(--rb-ios) both;animation-delay:var(--rb-delay,0ms)}
+@keyframes rb-stagger{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+/* 5. Flashcards: true 3D flip + stack + swipe */
+.rb-flash-stack{position:relative;perspective:1200px}
+.rb-flash-behind{position:absolute;inset:0;transform:translateY(12px) scale(.96);opacity:.55;pointer-events:none}
+.rb-flip{position:relative;z-index:1;cursor:pointer;touch-action:pan-y;
+  transition:transform .38s var(--rb-ios),opacity .25s ease}
+.rb-flip.rb-dragging{transition:none}
+.rb-flip-inner{position:relative;transform-style:preserve-3d;transition:transform .45s var(--rb-ios);min-height:240px}
+.rb-flip.rb-flipped .rb-flip-inner{transform:rotateY(180deg)}
+.rb-face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;margin:0}
+.rb-face-back{transform:rotateY(180deg)}
+.rb-flip.rb-swipe-know .rb-face{border-color:var(--primary)}
+.rb-flip.rb-swipe-learn .rb-face{border-color:var(--red)}
+.rb-flip.rb-throw-r{transform:translateX(110%) rotate(7deg);opacity:0}
+.rb-flip.rb-throw-l{transform:translateX(-110%) rotate(-7deg);opacity:0}
+.rb-grade{transition:transform .12s var(--rb-press),background-color .25s ease,color .25s ease}
+.rb-grade-hit{transform:scale(1.06)}
+/* 6. Quiz reveal + feedback */
+.rb-reveal{animation:rb-stagger .32s var(--rb-ios) both}
+.rb-reveal li{animation:rb-stagger .3s var(--rb-ios) both}
+.rb-reveal li:nth-child(2){animation-delay:.04s}.rb-reveal li:nth-child(3){animation-delay:.08s}
+.rb-reveal li:nth-child(4){animation-delay:.12s}.rb-reveal li:nth-child(n+5){animation-delay:.16s}
+.rb-feedback{display:flex;align-items:center;gap:9px;font-weight:800;border-radius:16px;padding:11px 14px;margin-top:14px}
+.rb-feedback-ok{background:rgba(26,158,75,.12);color:var(--rb-green-d,var(--primary))}
+.rb-feedback-no{background:rgba(239,68,68,.1);color:var(--red)}
+.rb-check-draw{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.rb-check-draw path{stroke-dasharray:26;stroke-dashoffset:26;animation:rb-draw .35s var(--rb-ios) .05s forwards}
+@keyframes rb-draw{to{stroke-dashoffset:0}}
+.rb-quiz-card.rb-correct{border-color:rgba(26,158,75,.55)}
+.rb-quiz-card.rb-wrong{animation:rb-shake .3s ease}
+@keyframes rb-shake{0%,100%{transform:none}25%{transform:translateX(-2px)}75%{transform:translateX(2px)}}
+/* 7. Numbers + progress */
+.stat .num,[data-rb-num]{font-variant-numeric:tabular-nums}
+.bar i{transform-origin:left center}
+/* 8. Sheets / backdrop / toasts / popovers */
+.rb-backdrop{position:fixed;inset:0;z-index:54;background:rgba(10,18,12,.32);
+  animation:rb-fade-in .25s ease}
+@keyframes rb-fade-in{from{opacity:0}}
+.app-shell .app-main-wrap{transition:transform .38s var(--rb-ios)}
+.app-shell.rb-sheet-open .app-main-wrap{transform:scale(.98)}
+.more-sheet.open{animation:rb-sheet-rise .38s var(--rb-ios)}
+@keyframes rb-sheet-rise{from{opacity:.4;transform:translateY(46px) scale(.98)}to{opacity:1;transform:none}}
+.picker-card.sheet-open{animation:rb-sheet-rise .38s var(--rb-ios)}
+.search-results{transform-origin:top right}
+.search-wrap.open .search-results,.search-results:not(:empty){animation:rb-pop-in .2s var(--rb-ios)}
+@keyframes rb-pop-in{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
+.toast{position:relative;overflow:hidden;animation:rb-toast-in .34s var(--rb-ios)}
+@keyframes rb-toast-in{from{opacity:0;transform:translateY(16px) scale(.97)}to{opacity:1;transform:none}}
+.rb-toast-fuse{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--primary);
+  transform-origin:left center;animation:rb-fuse linear forwards;opacity:.65}
+@keyframes rb-fuse{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+/* 9. Tutor */
+.msg.rb-msg-in{animation:rb-msg-in .28s var(--rb-ios) both}
+@keyframes rb-msg-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.rb-typing{display:inline-flex;gap:5px;align-items:center;min-height:22px}
+.rb-word{animation:rb-word-in .16s ease both}
+@keyframes rb-word-in{from{opacity:0}to{opacity:1}}
+.chat{scroll-behavior:smooth}
+/* 10. Onboarding/auth steps */
+.rb-step-seg i{transform-origin:left center;transition:transform .32s var(--rb-ios),opacity .2s ease}
+.rb-step-in-r{animation-duration:.3s}.rb-step-in-l{animation-duration:.3s}
+.auth-inner{animation:rb-stagger .32s var(--rb-ios) both}
+/* 11. Inner density + large titles + sticky glass header */
+.main h1{font-size:34px;letter-spacing:-.02em;line-height:1.08}
+.main .lede{max-width:56ch;margin-bottom:20px}
+.main .card{padding:20px}
+.main .grid2{gap:14px}
+.main .row{min-height:48px;padding:10px 0}
+.app-top{position:sticky;top:10px;z-index:45;border-radius:24px;padding:8px 10px;
+  background:var(--rb-glass);border:1px solid var(--rb-glass-border);
+  backdrop-filter:blur(20px) saturate(1.6);-webkit-backdrop-filter:blur(20px) saturate(1.6)}
+.rb-rank{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;
+  border-radius:50%;background:var(--muted);color:var(--muted-fg);font-weight:800;font-size:13px}
+.rb-rank-top{background:rgba(26,158,75,.14);color:var(--primary)}
+/* 12. Skeleton geometry + shimmer */
+.skeleton .sk{border-radius:14px;background:linear-gradient(100deg,var(--muted) 40%,var(--card2) 50%,var(--muted) 60%);
+  background-size:200% 100%;animation:rb-shimmer 1.6s linear infinite}
+.skeleton .sk-title{height:26px;width:46%}
+.skeleton .sk-row{height:52px}
+@keyframes rb-shimmer{from{background-position:180% 0}to{background-position:-20% 0}}
+/* Reduced motion: fades only, no travel/flip/stagger */
+@media (prefers-reduced-motion: reduce){
+  .rb-stagger-in,.rb-reveal,.rb-reveal li,.msg.rb-msg-in,.auth-inner{animation:rb-fade-in .18s ease both!important}
+  .rb-flip-inner{transition:none}
+  .rb-flip.rb-throw-r,.rb-flip.rb-throw-l{transform:none}
+  .rb-quiz-card.rb-wrong{animation:none}
+  .rb-check-draw path{animation:none;stroke-dashoffset:0}
+  .rb-toast-fuse{display:none}
+  .skeleton .sk{animation:none}
+  .app-shell.rb-sheet-open .app-main-wrap{transform:none}
+  .btn:active,.chip:active,.option:active,.icon-btn:active,.search-hit:active,
+  .bottom-nav a:active,.side a:active{transform:scale(.99)}
+  html[data-rb-nav]::view-transition-old(root),
+  html[data-rb-nav]::view-transition-new(root){animation:none}
+}

@@ -68,7 +68,9 @@ function toast(msg, kind, opts) {
     b.onclick = e => { e.stopPropagation(); dismissToast(t); opts.onAction(); };
     t.appendChild(b);
   }
+  const fuse=document.createElement('i'); fuse.className='rb-toast-fuse'; t.appendChild(fuse);
   box.appendChild(t);
+  fuse.style.animationDuration=(opts.duration||4200)+'ms';
   restackToasts();
   const timer = setTimeout(() => dismissToast(t), opts.duration || 4200);
   t.addEventListener('click', () => { clearTimeout(timer); dismissToast(t); });
@@ -372,6 +374,125 @@ function rbElasticPreview(root) {
   slider.addEventListener('input', paint); paint();
 }
 
+
+/* ===== Inner-app motion system (fix pass): nothing teleports =====
+   Vanilla ports: AnimatedList stagger, Stack/FlipCard, Stepper,
+   Counter, RubberSegment/PillNav glide, SwipeToast fuse. */
+const RB_EASE='cubic-bezier(.32,.72,0,1)';
+let rbNavDir='fade', rbLastPath=location.pathname, rbTransitioning=false, rbRenderQueued=false;
+let rbPrevTab={}; // container key -> {left,top,width,height} for FLIP pill
+function rbDepth(path){
+  if(path==='/'||path==='') return 0;
+  if(path.startsWith('/auth')) return 1;
+  if(path==='/app') return 2;
+  if(path.startsWith('/app/')) return 3;
+  return 1;
+}
+function rbDirection(from,to){
+  const appTab=p=>p==='/app'||/^\/app\/[^/]+$/.test(p);
+  if(appTab(from)&&appTab(to)&&from!==to) return 'fade'; // tabs are peers
+  const a=rbDepth(from),b=rbDepth(to);
+  return b>a?'forward':b<a?'back':'fade';
+}
+/* Wrap a synchronous DOM swap in a view transition / WAAPI fallback.
+   Re-entrancy safe: rapid taps queue only the latest render. */
+function rbTransition(update,dir){
+  if(reducedMotion()){ update(); rbEnhance(app); return; }
+  if(rbTransitioning){ rbRenderQueued=true; rbQueuedUpdate=update; rbQueuedDir=dir; return; }
+  const run=()=>{ update(); rbEnhance(app); };
+  if(document.startViewTransition){
+    rbTransitioning=true;
+    document.documentElement.dataset.rbNav=dir||'fade';
+    let vt;
+    try{ vt=document.startViewTransition(run); }
+    catch(e){ rbTransitioning=false; delete document.documentElement.dataset.rbNav; run(); return; }
+    const done=()=>{ rbTransitioning=false; delete document.documentElement.dataset.rbNav;
+      if(rbRenderQueued){ rbRenderQueued=false; const u=rbQueuedUpdate,d=rbQueuedDir;
+        rbQueuedUpdate=null; if(u) rbTransition(u,d); } };
+    if(vt&&vt.finished&&vt.finished.then) vt.finished.then(done,done); else done();
+    if(vt&&vt.ready&&vt.ready.catch) vt.ready.catch(()=>{});
+  }else{
+    run();
+    if(app.animate){
+      const x=dir==='forward'?28:dir==='back'?-28:0;
+      app.animate([{opacity:.35,transform:'translateX('+x+'px)'},{opacity:1,transform:'none'}],
+        {duration:280,easing:RB_EASE});
+    }
+  }
+}
+let rbQueuedUpdate=null, rbQueuedDir='fade';
+/* Stagger + bars + numbers + pills for newly inserted inner content */
+function rbEnhance(root){
+  if(!root||!root.querySelectorAll) return;
+  const inner=root.querySelectorAll('.app-shell .main,.auth-shell');
+  const scopes=inner.length?[...inner]:[];
+  scopes.forEach(scope=>{
+    if(reducedMotion()) return;
+    const items=scope.querySelectorAll('.card,.row,.search-hit,.option,.stat,table tbody tr');
+    let n=0;
+    items.forEach(el=>{
+      if(el.dataset.rbIn||el.closest('.skeleton')) return;
+      el.dataset.rbIn='1';
+      el.style.setProperty('--rb-delay',(Math.min(n++,8)*40)+'ms');
+      el.classList.add('rb-stagger-in');
+    });
+  });
+  /* progress bars: width% -> scaleX from previous value, never jump */
+  root.querySelectorAll('.bar i').forEach(el=>{
+    if(el.dataset.rbBar) return; el.dataset.rbBar='1';
+    const pct=parseFloat(el.style.width)||0;
+    el.style.width='100%'; el.style.transformOrigin='left center';
+    el.style.transform='scaleX(0)';
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      el.style.transition=reducedMotion()?'none':'transform .55s '+RB_EASE;
+      el.style.transform='scaleX('+(pct/100)+')';
+    }));
+  });
+  root.querySelectorAll('[data-rb-num]').forEach(el=>{
+    if(el.dataset.rbNumDone) return; el.dataset.rbNumDone='1';
+    animateCount(el,Number(el.dataset.rbNum)||0,el.dataset.rbSuffix||'');
+  });
+  rbMountPills(root);
+}
+/* FLIP-gliding active pill for bottom nav + sidebar */
+function rbMountPills(root){
+  [['.bottom-nav','bottom'],['.side nav','side']].forEach(([sel,key])=>{
+    const nav=root.querySelector?root.querySelector(sel):null;
+    if(!nav||nav.dataset.rbPill) return;
+    const active=nav.querySelector('a.active,button.active');
+    if(!active) return;
+    nav.dataset.rbPill='1'; nav.classList.add('rb-pill-nav');
+    const pill=document.createElement('span');
+    pill.className='rb-tab-pill'; pill.setAttribute('aria-hidden','true');
+    nav.insertBefore(pill,nav.firstChild);
+    const place=(animate)=>{
+      const nr=nav.getBoundingClientRect(), ar=active.getBoundingClientRect();
+      const target={left:ar.left-nr.left+nav.scrollLeft,top:ar.top-nr.top+nav.scrollTop,
+        width:ar.width,height:ar.height};
+      const prev=rbPrevTab[key];
+      const from=(animate&&prev&&!reducedMotion())?prev:target;
+      pill.style.width=target.width+'px'; pill.style.height=target.height+'px';
+      pill.style.transform='translate('+from.left+'px,'+from.top+'px) scaleX('+(from.width/Math.max(1,target.width))+')';
+      pill.style.transformOrigin='left center';
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        pill.style.transition=reducedMotion()?'none':'transform .32s '+RB_EASE;
+        pill.style.transform='translate('+target.left+'px,'+target.top+'px) scaleX(1)';
+      }));
+      rbPrevTab[key]=target;
+    };
+    place(true);
+    setTimeout(()=>place(false),380);
+  });
+}
+/* Auto-enhance async inner content (catalog loads, lists) once inserted */
+if(window.MutationObserver){
+  let rbObsTimer=null;
+  new MutationObserver(()=>{
+    if(rbObsTimer) return;
+    rbObsTimer=setTimeout(()=>{ rbObsTimer=null; rbEnhance(app); },30);
+  }).observe(app,{childList:true,subtree:true});
+}
+
 /* Skeleton handoff: grey shapes matching content, never a bare text card. */
 function skeletonHTML(rows) {
   const n = rows || 3;
@@ -404,7 +525,7 @@ function animateCount(el, to, suffix) {
   try { from = Number(sessionStorage.getItem(key)) || 0; } catch (e) {}
   try { sessionStorage.setItem(key, String(to)); } catch (e) {}
   if (reducedMotion() || from === to) { el.textContent = to + suffix; return; }
-  const t0 = performance.now(), dur = 650;
+  const t0 = performance.now(), dur = 400;
   const step = now => {
     const k = Math.min(1, (now - t0) / dur);
     el.textContent = Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3))) + suffix;
@@ -453,14 +574,14 @@ function demoHash(str) {
 const Backend = window.ReviseAIBackend || null;
 const backendOn = () => !!(Backend && Backend.enabled());
 function syncStatusLabel() {
-  if (!backendOn()) return '💾 Saved on this device only (demo mode)';
+  if (!backendOn()) return 'Saved on this device only (demo mode)';
   const st = Backend.syncStatus ? Backend.syncStatus() : { state: 'idle' };
   const when = st.lastSyncAt ? ' · last synced ' +
     new Date(st.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-  if (st.state === 'saving') return '⏳ Saving to your account…';
+  if (st.state === 'saving') return 'Saving to your account…';
   if (st.state === 'saved') return '✓ Saved to your account' + when;
-  if (st.state === 'offline') return '📴 Offline — changes saved on this device, will sync when you reconnect';
-  if (st.state === 'error') return '⚠️ Sync problem — changes are safe on this device and will retry';
+  if (st.state === 'offline') return 'Offline — changes saved on this device, will sync when you reconnect';
+  if (st.state === 'error') return 'Sync problem — changes are safe on this device and will retry';
   return '✓ Signed in — your progress saves to your account automatically';
 }
 const users = () => store.get('reviseai_users', {});
@@ -628,17 +749,27 @@ function overlayHTML(course, overlay) {
 }
 
 /* ---------------- router ---------------- */
-function go(path) { history.pushState({}, '', path); render(); window.scrollTo(0, 0); }
+function go(path) {
+  const from=location.pathname;
+  history.pushState({}, '', path);
+  rbNavDir=rbDirection(from,path.split('?')[0]);
+  render(); window.scrollTo(0, 0);
+}
 document.addEventListener('click', e => {
   const a = e.target.closest('[data-link]');
   if (a) { e.preventDefault(); go(a.getAttribute('href')); }
   const tb = e.target.closest('[data-theme-btn]');
   if (tb) toggleTheme(tb);
 });
-window.addEventListener('popstate', render);
+window.addEventListener('popstate', () => { rbNavDir='back'; render(); });
 
 function render() {
+  const dir=rbNavDir; rbNavDir='fade';
+  rbTransition(rbRenderNow,dir);
+}
+function rbRenderNow() {
   const path = location.pathname.replace(/\/+$/, '') || '/';
+  rbLastPath=path;
   if (path === '/') return viewLanding();
   if (path === '/auth') return viewAuth();
   if (path === '/app' || path.startsWith('/app/')) {
@@ -954,7 +1085,7 @@ function viewAuth() {
       email = $('#f-email').value;
       mode = signup ? 'login' : 'signup';
       history.replaceState({}, '', '/auth?mode=' + mode);
-      draw();
+      rbTransition(draw, signup ? 'back' : 'forward');
     };
     const forgot = $('#forgot');
     if (forgot) forgot.onclick = async () => {
@@ -995,14 +1126,14 @@ function viewAuth() {
             if (!store.get('reviseai_data_' + em, null)) store.set('reviseai_data_' + em, emptyState());
             await syncDown();
             btnDone(btn, 'Account created');
-            toast('Welcome to ReviseAI, ' + name.split(' ')[0] + '! 🎉', 'success');
+            toast('Welcome to ReviseAI, ' + name.split(' ')[0] + '!', 'success');
             go('/app');
           } else {
             await Backend.signIn(em, pass);
             await syncDown();
             const u = currentUser();
             btnDone(btn, 'Welcome back');
-            toast('Welcome back' + (u ? ', ' + u.name.split(' ')[0] : '') + '! 🔥', 'success');
+            toast('Welcome back' + (u ? ', ' + u.name.split(' ')[0] : '') + '!', 'success');
             go('/app');
           }
         } catch (err) {
@@ -1036,14 +1167,14 @@ function viewAuth() {
         store.set('reviseai_users', all);
         store.set('reviseai_data_' + em, emptyState());
         store.set('reviseai_session', { email: em });
-        toast('Welcome to ReviseAI, ' + name.split(' ')[0] + '! 🎉', 'success');
+        toast('Welcome to ReviseAI, ' + name.split(' ')[0] + '!', 'success');
         go('/app');
       } else {
         const u = all[em];
         if (!u) { notice = { text: 'No account found for that email. Sign up free to get started.' }; draw(); return; }
         if (u.passHash !== demoHash(em + ':' + pass)) { notice = { text: 'Incorrect password. Try again or use Forgot password.' }; draw(); return; }
         store.set('reviseai_session', { email: em });
-        toast('Welcome back, ' + u.name.split(' ')[0] + '! 🔥', 'success');
+        toast('Welcome back, ' + u.name.split(' ')[0] + '!', 'success');
         go('/app');
       }
     };
@@ -1129,7 +1260,7 @@ function mountSearch(root, d) {
     let html = '';
     if (/criteria|p\/m\/d|pmd|coursework|assignment/.test(nq))
       html += `<button type="button" class="search-hit" data-go="/app/coursework">
-        <strong>📝 Coursework Coach</strong><span>P/M/D criteria, unit by unit</span></button>`;
+        <strong>Coursework Coach</strong><span>P/M/D criteria, unit by unit</span></button>`;
     const hits = catalog.map(c => ({ c, s: fuzzyScore(q, c.subject + ' ' + c.level + ' ' + c.boardLabel) }))
       .filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 8);
     html += hits.map(({ c }) => `<button type="button" class="search-hit" data-course="${esc(courseKey(c))}">
@@ -1228,6 +1359,7 @@ function viewApp(path) {
       <button type="button" class="more-btn ${inMore ? 'active' : ''}" id="more-btn" aria-haspopup="true" aria-expanded="false">
         <span>${RB_NAV_ICONS.menu}</span>More</button>
     </nav>
+    <div class="rb-backdrop" id="rb-backdrop" hidden></div>
     <div class="more-sheet" id="more-sheet" hidden role="menu" aria-label="More">
       <div class="sheet-handle" aria-hidden="true"></div>
       ${MORE_NAV.map(n => `<a href="${n[0]}" data-link role="menuitem" class="${path === n[0] ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
@@ -1236,8 +1368,11 @@ function viewApp(path) {
   </div>`;
   mountSearch(app, d);
   const sheet = $('#more-sheet'), moreBtn = $('#more-btn');
+  const backdrop = $('#rb-backdrop');
   const closeSheet = () => {
     sheet.hidden = true;
+    if (backdrop) backdrop.hidden = true;
+    app.querySelector('.app-shell').classList.remove('rb-sheet-open');
     sheet.classList.remove('open');
     moreBtn.setAttribute('aria-expanded', 'false');
   };
@@ -1245,6 +1380,8 @@ function viewApp(path) {
     const open = sheet.hidden;
     if (!open) { closeSheet(); return; }
     sheet.hidden = false;
+    if (backdrop) { backdrop.hidden = false; backdrop.onclick = closeSheet; }
+    app.querySelector('.app-shell').classList.add('rb-sheet-open');
     moreBtn.setAttribute('aria-expanded', 'true');
     /* item 20: grow out of the More button; item 16: spring settle */
     const br = moreBtn.getBoundingClientRect(), sr = sheet.getBoundingClientRect();
@@ -1252,7 +1389,7 @@ function viewApp(path) {
     sheet.classList.remove('open'); void sheet.offsetWidth; sheet.classList.add('open');
   };
   attachSheetDrag(sheet, closeSheet);
-  sheet.querySelectorAll('a').forEach(a => a.onclick = () => { sheet.hidden = true; });
+  sheet.querySelectorAll('a').forEach(a => a.onclick = closeSheet);
   const lo = $('#logout');
   if (lo) lo.onclick = logout;
   const lo2 = $('#logout-more');
@@ -1299,19 +1436,19 @@ function viewDashboard(main, u, d) {
       <h2>${la ? 'Continue where you left off' : 'Ready when you are'}</h2>
       <p>${la ? esc(la.label) : 'Pick a subject and start your first lesson, deck or quiz — everything is free.'}
         ${dueCount ? '<span class="badge red badge-pop" id="due-badge">' + dueCount + ' wrong answer' + (dueCount > 1 ? 's' : '') + ' due</span>' : ''}
-        ${d.streakInfo && d.streakInfo.freezes ? '<span class="badge badge-pop">❄️ ' + d.streakInfo.freezes + ' streak freeze' + (d.streakInfo.freezes > 1 ? 's' : '') + ' banked</span>' : ''}</p>
+        ${d.streakInfo && d.streakInfo.freezes ? '<span class="badge badge-pop">' + d.streakInfo.freezes + ' streak freeze' + (d.streakInfo.freezes > 1 ? 's' : '') + ' banked</span>' : ''}</p>
       <p class="btn-row">
-        <a class="btn btn-grad btn-lg" href="${la ? esc(la.path) : '/app/learn'}" data-link>${la ? '▶ Continue studying' : '▶ Start studying'}</a>
+        <a class="btn btn-grad btn-lg" href="${la ? esc(la.path) : '/app/learn'}" data-link>${la ? 'Continue studying' : 'Start studying'}</a>
         <a class="btn btn-ghost btn-sm" href="/app/quizzes" data-link>Practise</a>
         <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Lessons</a>
         <a class="btn btn-ghost btn-sm" href="/app/flashcards" data-link>Flashcards</a>
       </p>
     </div>
     <div class="stats mt">
-      <div class="card stat"><div class="num"><span data-count-key="streak">0</span></div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ❄️ ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
+      <div class="card stat"><div class="num"><span data-count-key="streak">0</span></div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
       <div class="card stat"><div class="num"><span data-count-key="xp">0</span></div><div class="lbl">Total XP</div></div>
-      <div class="card stat"><div class="num">${d.decks.reduce((n, x) => n + x.cards.length, 0)}</div><div class="lbl">Flashcards</div></div>
-      <div class="card stat"><div class="num">${nextExam ? daysLeft : '—'}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'No exam set'}</div></div>
+      <div class="card stat"><div class="num"><span data-rb-num="${d.decks.reduce((n, x) => n + x.cards.length, 0)}">0</span></div><div class="lbl">Flashcards</div></div>
+      <div class="card stat"><div class="num">${nextExam ? '<span data-rb-num="'+daysLeft+'">0</span>' : '—'}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'No exam set'}</div></div>
     </div>
     <div class="grid2">
       <div class="card"><h2>Progress this week (XP)</h2>
@@ -1349,7 +1486,7 @@ function viewDashboard(main, u, d) {
       d.streak = d.streakInfo.prevStreak;
       d.streakInfo.repairFor = null;
       touchStreak(d); saveData(d);
-      toast('Streak repaired — ' + d.streak + ' days. 🔥', 'success');
+      toast('Streak repaired — ' + d.streak + ' days.', 'success');
       viewDashboard(main, u, d);
     };
   }
@@ -1370,7 +1507,7 @@ function viewDashboard(main, u, d) {
         ${ms && ms.due ? ' · <a href="/app/flashcards" data-link>' + ms.due + ' wrong answers due</a>' : ''}</p>` +
         scored.slice(0, 6).map(r => `<div class="row"><span><strong style="color:var(--heading)">${esc(r.title)}</strong><br>
           <span class="small">${r.subDone}/${r.subTotal} topics read${r.attempts ? ' · ' + r.attempts + ' answers' : ''}</span></span>
-          <span class="badge badge-pop ${r.pct < 40 ? 'red' : r.pct < 70 ? 'amber' : ''}">${r.pct}%</span></div>
+          <span class="badge badge-pop ${r.pct < 40 ? 'red' : r.pct < 70 ? 'amber' : ''}" data-rb-num="${r.pct}" data-rb-suffix="%">0%</span></div>
           <div class="bar"><i style="width:${r.pct}%"></i></div>`).join('');
     });
   }).catch(() => { const el = $('#readiness'); if (el) el.innerHTML = errorHTML('readiness'); });
@@ -1432,7 +1569,7 @@ function viewPlanner(main, d) {
     const toggleDone = (xi, si, checked) => {
       const sess = d.exams[xi] && d.exams[xi].plan[si];
       if (!sess) return;
-      if (checked && !sess.done) { sess.done = true; addXP(d, 20); toast('+20 XP — session done! 🎉', 'success'); }
+      if (checked && !sess.done) { sess.done = true; addXP(d, 20); toast('+20 XP — session done!', 'success'); }
       if (!checked) sess.done = false;
       saveData(d); drawList();
     };
@@ -1509,7 +1646,7 @@ function viewPlanner(main, d) {
     }
     d.exams.push({ subject: course.subject, level: course.level, board: course.boardLabel, date, perWeek, plan });
     saveData(d); drawList();
-    toast('Plan built: ' + total + ' sessions before your ' + course.subject + ' exam. 🎯', 'success');
+    toast('Plan built: ' + total + ' sessions before your ' + course.subject + ' exam.', 'success');
   };
 }
 
@@ -1535,7 +1672,7 @@ function cardsFromNotes(notes) {
 function viewFlashcards(main, d) {
   let study = null; // {deck, idx, flipped}
   main.innerHTML = `
-    ${head('🃏 Flashcards', 'Study your subject deck, or paste notes and get your own. Flip, mark know / don\'t know, repeat the weak ones.')}
+    ${head('Flashcards', 'Study your subject deck, or paste notes and get your own. Flip, mark know / don\'t know, repeat the weak ones.')}
     <div id="fc-picker"></div>
     <div class="card mt"><h2>Study your subject</h2><div id="fc-subject">${loadingHTML('your subject')}</div></div>
     <div id="fc-zone" class="mt"></div>
@@ -1627,7 +1764,7 @@ function viewFlashcards(main, d) {
     const cards = study.deck.cards;
     if (study.idx >= cards.length) {
       const known = cards.filter(c => c.known === true).length;
-      zone.innerHTML = `<div class="card center"><h2>Deck finished 🎉</h2>
+      zone.innerHTML = `<div class="card center"><h2>Deck finished</h2>
         <p>You knew ${known} of ${cards.length}. Weak cards stay marked for next time.</p>
         <p class="btn-row" style="justify-content:center">
           <button class="btn btn-green" id="again">Study again</button>
@@ -1638,32 +1775,84 @@ function viewFlashcards(main, d) {
       return;
     }
     const c = cards[study.idx];
+    const nextC = cards[study.idx + 1];
     zone.innerHTML = `
-      <p class="small"><strong style="color:var(--heading)">${esc(study.deck.title)}</strong> · card ${study.idx + 1} of ${cards.length}</p>
+      <p class="small"><strong style="color:var(--heading)">${esc(study.deck.title)}</strong> · card <span data-rb-num="${study.idx + 1}">${study.idx + 1}</span> of ${cards.length}</p>
       <div class="bar" style="margin-bottom:14px"><i style="width:${(study.idx / cards.length) * 100}%"></i></div>
-      <div class="card flash rb-flip-in" id="flash-card" role="button" tabindex="0" aria-label="Flashcard, tap to flip" data-effect="Stack">
-        <div class="q">${esc(study.flipped ? c.a : c.q)}</div>
-        <div class="hint">${study.flipped ? 'Answer' : 'Tap card to flip'}</div>
+      <div class="rb-flash-stack">
+        ${nextC ? `<div class="card flash rb-flash-behind" aria-hidden="true"><div class="q">${esc(nextC.q)}</div></div>` : ''}
+        <div class="rb-flip ${study.flipped ? 'rb-flipped' : ''}" id="flash-card" role="button" tabindex="0"
+             aria-label="Flashcard, tap to flip, swipe right if you know it, left if still learning" data-effect="FlipCard Stack">
+          <div class="rb-flip-inner">
+            <div class="card flash rb-face rb-face-front"><div class="q">${esc(c.q)}</div><div class="hint">Tap to flip · swipe to grade</div></div>
+            <div class="card flash rb-face rb-face-back"><div class="q">${esc(c.a)}</div><div class="hint">Answer</div></div>
+          </div>
+        </div>
       </div>
       <div class="btn-row sticky-actions" style="justify-content:center">
-        <button class="btn btn-ghost" id="dont-know">✗ Still learning</button>
-        <button class="btn btn-green" id="know">✓ Know it (+5 XP)</button>
+        <button class="btn btn-ghost rb-grade" id="dont-know">Still learning</button>
+        <button class="btn btn-green rb-grade" id="know">Know it (+5 XP)</button>
       </div>`;
-    const flip = () => { study.flipped = !study.flipped; drawStudy(); };
-    $('#flash-card').onclick = flip;
-    $('#flash-card').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
-    $('#know').onclick = () => {
-      if (c.known !== true) addXP(d, 5);
-      if (study.course) recordOutcome(d, study.course, 'flashcard', c.q, c.topic, true);
-      c.known = true; study.idx++; study.flipped = false; saveData(d); drawStudy(); drawDecks();
+    const cardEl = $('#flash-card');
+    let graded = false;
+    const grade = known => {
+      if (graded) return; graded = true;
+      cardEl.classList.add(known ? 'rb-throw-r' : 'rb-throw-l');
+      const btn = known ? $('#know') : $('#dont-know');
+      if (btn) btn.classList.add('rb-grade-hit');
+      const advance = () => {
+        if (known) {
+          if (c.known !== true) addXP(d, 5);
+          if (study.course) recordOutcome(d, study.course, 'flashcard', c.q, c.topic, true);
+          c.known = true;
+        } else {
+          if (study.course) recordOutcome(d, study.course, 'flashcard', c.q, c.topic, false);
+          touchStreak(d); c.known = false;
+        }
+        study.idx++; study.flipped = false; saveData(d); drawStudy(); drawDecks();
+      };
+      if (reducedMotion()) advance(); else setTimeout(advance, 230);
     };
-    $('#dont-know').onclick = () => {
-      if (study.course) recordOutcome(d, study.course, 'flashcard', c.q, c.topic, false);
-      touchStreak(d);
-      c.known = false; study.idx++; study.flipped = false; saveData(d); drawStudy(); drawDecks();
+    const flip = () => {
+      study.flipped = !study.flipped;
+      cardEl.classList.toggle('rb-flipped', study.flipped);
     };
+    cardEl.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
+    /* finger-following drag: tap = flip, swipe = grade */
+    let sx = 0, sy = 0, dx = 0, dragging = false, lastX = 0, lastT = 0, vel = 0;
+    cardEl.addEventListener('pointerdown', e => {
+      sx = lastX = e.clientX; sy = e.clientY; dx = 0; dragging = false; vel = 0; lastT = performance.now();
+      try { cardEl.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    cardEl.addEventListener('pointermove', e => {
+      const mx = e.clientX - sx, my = e.clientY - sy;
+      if (!dragging && Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my)) {
+        dragging = true; cardEl.classList.add('rb-dragging');
+      }
+      if (!dragging) return;
+      dx = mx;
+      const now = performance.now();
+      if (now > lastT) vel = (e.clientX - lastX) / (now - lastT);
+      lastX = e.clientX; lastT = now;
+      cardEl.style.transform = 'translateX(' + dx + 'px) rotate(' + Math.max(-8, Math.min(8, dx / 18)) + 'deg)';
+      cardEl.classList.toggle('rb-swipe-know', dx > 40);
+      cardEl.classList.toggle('rb-swipe-learn', dx < -40);
+    });
+    const release = () => {
+      cardEl.classList.remove('rb-dragging', 'rb-swipe-know', 'rb-swipe-learn');
+      if (!dragging) { flip(); return; }
+      dragging = false;
+      if (dx > 90 || vel > 0.55) { cardEl.style.transform = ''; grade(true); }
+      else if (dx < -90 || vel < -0.55) { cardEl.style.transform = ''; grade(false); }
+      else cardEl.style.transform = ''; // spring back via CSS transition
+    };
+    cardEl.addEventListener('pointerup', release);
+    cardEl.addEventListener('pointercancel', () => {
+      dragging = false; cardEl.classList.remove('rb-dragging'); cardEl.style.transform = '';
+    });
+    $('#know').onclick = () => grade(true);
+    $('#dont-know').onclick = () => grade(false);
   }
-
   let fcCourse = null;
   mountCoursePicker($('#fc-picker'), d, course => {
     fcCourse = course;
@@ -1739,7 +1928,7 @@ function viewFlashcards(main, d) {
     if (!cards.length) { btnReset(btn); return toast('Add a few lines of notes first — one fact per line works best.', 'error'); }
     d.decks.unshift({ id: 'd' + Date.now(), title, cards });
     saveData(d); drawDecks(); btnDone(btn, 'Deck saved');
-    toast('Deck created with ' + cards.length + ' cards' + (aiUsed ? ' by AI' : '') + '. 🃏', 'success');
+    toast('Deck created with ' + cards.length + ' cards' + (aiUsed ? ' by AI' : '') + '.', 'success');
     e.target.reset();
   };
   $('#csv-btn').onclick = () => {
@@ -1756,7 +1945,7 @@ function viewFlashcards(main, d) {
       if (!cards.length) return toast('No question,answer rows found in that file.', 'error');
       d.decks.unshift({ id: 'd' + Date.now(), title: $('#csv-title').value.trim() || file.name.replace(/\.csv$/i, ''), cards });
       saveData(d); drawDecks();
-      toast('Imported ' + cards.length + ' cards. 🎉', 'success');
+      toast('Imported ' + cards.length + ' cards.', 'success');
     }).catch(() => toast('Could not read that file.', 'error'));
   };
 }
@@ -1833,7 +2022,7 @@ function viewLearn(main, d) {
         const btn = $('#learn-done');
         if (btn && !done) btn.onclick = () => {
           d.subtopicsDone.push(doneKey(st)); addXP(d, 15); saveData(d);
-          toast('+15 XP — topic complete! 📚', 'success'); drawReader(topic, st);
+          toast('+15 XP — topic complete!', 'success'); drawReader(topic, st);
         };
       }
       drawList();
@@ -1935,13 +2124,40 @@ function viewTutor(main, d) {
   $('#mode-ask').onclick = () => { setMode('ask'); setPref(d, 'tutorMode', 'ask'); };
   $('#mode-mark').onclick = () => { setMode('mark'); setPref(d, 'tutorMode', 'mark'); };
   setMode(mode);
+  function rbChatAtBottom(chat) {
+    return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 90;
+  }
   function bubble(text, me) {
+    const chat = $('#chat');
+    const stick = rbChatAtBottom(chat);
     const div = document.createElement('div');
-    div.className = 'msg ' + (me ? 'me' : 'bot');
+    div.className = 'msg rb-msg-in ' + (me ? 'me' : 'bot');
     div.textContent = text;
-    $('#chat').appendChild(div);
-    $('#chat').scrollTop = $('#chat').scrollHeight;
+    chat.appendChild(div);
+    if (stick || me) chat.scrollTop = chat.scrollHeight;
     return div;
+  }
+  /* Stream the reply in word chunks with a fade, throttled ~50ms */
+  function rbStreamReply(el, text) {
+    const chat = $('#chat');
+    if (reducedMotion()) { el.textContent = text; return; }
+    const words = String(text).split(/(\s+)/);
+    el.textContent = '';
+    let i = 0;
+    const step = () => {
+      if (!el.isConnected) return;
+      const stick = chat && rbChatAtBottom(chat);
+      const frag = document.createDocumentFragment();
+      for (let n = 0; n < 6 && i < words.length; n++, i++) {
+        const s = document.createElement('span');
+        s.className = 'rb-word'; s.textContent = words[i];
+        frag.appendChild(s);
+      }
+      el.appendChild(frag);
+      if (stick) chat.scrollTop = chat.scrollHeight;
+      if (i < words.length) setTimeout(step, 50);
+    };
+    step();
   }
   $('#tutor-form').onsubmit = async e => {
     e.preventDefault();
@@ -1975,7 +2191,7 @@ function viewTutor(main, d) {
       } catch (err) { reply = demoTutorReply(text); }
     }
     if (!reply) reply = demoTutorReply(text);
-    thinking.textContent = reply;
+    rbStreamReply(thinking, reply);
     addXP(d, 2); saveData(d);
   };
 }
@@ -2056,7 +2272,7 @@ function viewQuizzes(main, d) {
           if (!pool.length) { state = null; draw(); return toast('No questions for that topic yet.', 'error'); }
           const rank = q => /recall|short|define|state|name|multiple|mcq/i.test(q.type || '') ? 0 : 1;
           pool = shuffle(pool).sort((a, b) => rank(a) - rank(b));
-          state = { questions: pool.slice(0, 10), idx: 0, score: 0, revealed: false, marked: false };
+          state = { questions: pool.slice(0, 10), idx: 0, score: 0, revealed: false, marked: false, feedback: null };
           trackActivity(d, 'quiz', 'Quiz — ' + courseLabel(course) +
             (pool[0] && pool[0].topic ? ' · ' + pool[0].topic : ''), '/app/quizzes', { course: courseKey(course) });
           draw();
@@ -2069,8 +2285,8 @@ function viewQuizzes(main, d) {
     }
     if (state.idx >= state.questions.length) {
       const pct = Math.round((state.score / state.questions.length) * 100);
-      zone.innerHTML = `<div class="card center"><h2>${pct >= 70 ? 'Strong work! 🎉' : 'Good effort — keep going 💪'}</h2>
-        <p style="font-size:20px">You scored <strong style="color:var(--heading)">${state.score}/${state.questions.length} (${pct}%)</strong>
+      zone.innerHTML = `<div class="card center"><h2>${pct >= 70 ? 'Strong work!' : 'Good effort — keep going'}</h2>
+        <p style="font-size:20px">You scored <strong style="color:var(--heading)"><span data-rb-num="${state.score}">0</span>/${state.questions.length} (<span data-rb-num="${pct}" data-rb-suffix="%">0%</span>)</strong>
         and earned ${state.score * 10} XP.</p>
         <p class="btn-row" style="justify-content:center">
           <button class="btn btn-green" id="retry">New quiz</button>
@@ -2080,19 +2296,23 @@ function viewQuizzes(main, d) {
       return;
     }
     const q = state.questions[state.idx];
-    zone.innerHTML = `<div class="card">
+    zone.innerHTML = `<div class="card rb-quiz-card ${state.feedback === 'correct' ? 'rb-correct' : state.feedback === 'wrong' ? 'rb-wrong' : ''}">
       <p class="small">Question ${state.idx + 1} of ${state.questions.length}
         ${q.topic ? '· <span class="badge">' + esc(q.topic) + '</span>' : ''}
         ${q.marks ? '· ' + q.marks + ' marks' : ''} · Score ${state.score}</p>
       <div class="bar"><i style="width:${(state.idx / state.questions.length) * 100}%"></i></div>
       <h2 style="margin-top:18px">${esc(q.stem)}</h2>
       ${state.revealed ? `
+        <div class="rb-reveal">
+        ${state.marked ? (state.feedback === 'correct'
+          ? '<p class="rb-feedback rb-feedback-ok"><svg class="rb-check-draw" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg> Correct — nice work.</p>'
+          : '<p class="rb-feedback rb-feedback-no">Not quite — the marking points below are the ones to lock in.</p>') : ''}
         ${q.markingPoints.length ? `<h3 class="mt">Marking points</h3><ul>${q.markingPoints.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
-        ${q.modelAnswer ? `<h3 class="mt">Model answer</h3><p>${esc(q.modelAnswer)}</p>` : ''}
+        ${q.modelAnswer ? `<h3 class="mt">Model answer</h3><p>${esc(q.modelAnswer)}</p>` : ''}</div>
         ${state.marked ? `<p class="btn-row mt sticky-actions"><button class="btn btn-grad" id="next-q">
             ${state.idx === state.questions.length - 1 ? 'See result' : 'Next question'}</button></p>`
-          : `<p class="btn-row mt sticky-actions"><button class="btn btn-ghost" id="missed">✗ Missed it</button>
-            <button class="btn btn-green" id="got-it">✓ Got it (+10 XP)</button></p>`}`
+          : `<p class="btn-row mt sticky-actions"><button class="btn btn-ghost rb-grade" id="missed">Missed it</button>
+            <button class="btn btn-green rb-grade" id="got-it">Got it (+10 XP)</button></p>`}`
       : `<p class="small">Say or write your answer first — then check it against the marking points.</p>
          <p class="btn-row mt sticky-actions"><button class="btn btn-grad" id="reveal">Reveal marking points</button></p>`}
     </div>`;
@@ -2100,13 +2320,13 @@ function viewQuizzes(main, d) {
     if (reveal) reveal.onclick = () => { state.revealed = true; draw(); };
     const got = $('#got-it'), missed = $('#missed');
     if (got) got.onclick = () => { state.score++; addXP(d, 10);
-      recordOutcome(d, course, 'question', q.stem, q.topic, true); saveData(d); state.marked = true; draw(); };
+      recordOutcome(d, course, 'question', q.stem, q.topic, true); saveData(d); state.marked = true; state.feedback = 'correct'; draw(); };
     if (missed) missed.onclick = () => {
       recordOutcome(d, course, 'question', q.stem, q.topic, false);
-      touchStreak(d); saveData(d); state.marked = true; draw(); };
+      touchStreak(d); saveData(d); state.marked = true; state.feedback = 'wrong'; draw(); };
     const next = $('#next-q');
     if (next) next.onclick = () => {
-      state.idx++; state.revealed = false; state.marked = false;
+      state.idx++; state.revealed = false; state.marked = false; state.feedback = null;
       if (state.idx >= state.questions.length) {
         d.quizScores.push({ date: new Date().toISOString().slice(0, 10), score: state.score,
           total: state.questions.length, pct: Math.round((state.score / state.questions.length) * 100),
@@ -2127,7 +2347,7 @@ function viewFriends(main, u, d) {
   function boardHTML(rows) {
     return `<table><thead><tr><th>#</th><th>Student</th><th>XP</th></tr></thead><tbody>
       ${rows.map((r, i) => `<tr class="${r[2] ? 'me' : ''}">
-        <td>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td><td>${esc(r[0])}${r[2] ? ' (you)' : ''}</td><td>${r[1]}</td></tr>`).join('')}
+        <td><span class="rb-rank ${i < 3 ? 'rb-rank-top' : ''}">${i + 1}</span></td><td>${esc(r[0])}${r[2] ? ' (you)' : ''}</td><td>${r[1]}</td></tr>`).join('')}
       </tbody></table>`;
   }
   /* Item 23: stacked initial avatars of REAL board students only; tap fans
@@ -2191,7 +2411,7 @@ function viewFriends(main, u, d) {
     const name = $('#friend-name').value.trim();
     if (!name) return;
     d.friends.push(name); saveData(d);
-    toast(name + ' added to your friends list. 🏆', 'success');
+    toast(name + ' added to your friends list.', 'success');
     viewFriends(main, u, d);
   };
 }
@@ -2280,7 +2500,7 @@ function touchStreak(d) {
     if (s.freezes < 2) { s.freezes++; setTimeout(() => toast('7-day streak — you earned a streak freeze. ❄️', 'success'), 300); }
   }
   if ([3, 7, 14, 30, 60, 100].includes(d.streak)) {
-    setTimeout(() => toast(d.streak + '-day streak! Keep it going. 🔥', 'success'), 300);
+    setTimeout(() => toast(d.streak + '-day streak! Keep it going.', 'success'), 300);
   }
 }
 function suiteNote(course) {
@@ -2704,7 +2924,7 @@ function viewOnboarding(d, redo) {
     return s;
   }
   let stepIdx = 0;
-  let rbObDir = 1; /* premium: direction-aware step transition */
+  let rbObDir = 1, rbObAnimate = true; /* direction-aware, once per step */
   const stepKey = () => steps()[Math.min(stepIdx, steps().length - 1)];
 
   function valid(key) {
@@ -2788,7 +3008,7 @@ function viewOnboarding(d, redo) {
     if (parts) d.course = { level: parts[0], board: parts[1], slug: parts[2] };
     saveData(d);
     toast('You\'re all set' + (u ? ', ' + u.name.split(' ')[0] : '') +
-      '! Your subjects are ready — everything is free. 🎉', 'success');
+      '! Your subjects are ready — everything is free.', 'success');
     go('/app');
   }
   function bodyHTML(key) {
@@ -2848,7 +3068,7 @@ function viewOnboarding(d, redo) {
     <div class="auth-shell"><div class="wrap">
       <div class="auth-top"><span class="back">${logo()}</span>${themeBtn()}</div>
     </div>
-      <main class="auth-main"><div class="auth-inner ${rbObDir >= 0 ? 'rb-step-in-r' : 'rb-step-in-l'}">
+      <main class="auth-main"><div class="auth-inner ${rbObAnimate ? (rbObDir >= 0 ? 'rb-step-in-r' : 'rb-step-in-l') : ''}">
         <div class="rb-stepper" data-effect="Stepper" role="progressbar" aria-label="Setup progress"
           aria-valuemin="1" aria-valuemax="${all.length}" aria-valuenow="${stepIdx + 1}">
           ${all.map((_, i) => `<span class="rb-step-seg ${i < stepIdx ? 'rb-done' : i === stepIdx ? 'rb-current' : ''}"><i></i></span>`).join('')}
@@ -2908,15 +3128,16 @@ function viewOnboarding(d, redo) {
       else { toast('Pick up to 6 subjects — you can add more later.', 'error'); return; }
       draw();
     });
+    rbObAnimate = false;
     const back = $('#ob-back');
-    if (back) back.onclick = () => { rbObDir = -1; stepIdx = Math.max(0, stepIdx - 1); draw(); };
+    if (back) back.onclick = () => { rbObDir = -1; rbObAnimate = true; stepIdx = Math.max(0, stepIdx - 1); draw(); };
     $('#ob-next').onclick = () => {
       if (!valid(key)) return;
       if (last) return finish();
-      rbObDir = 1; stepIdx++; draw(); window.scrollTo(0, 0);
+      rbObDir = 1; rbObAnimate = true; stepIdx++; draw(); window.scrollTo(0, 0);
     };
     const skipStep = $('#ob-skip-step');
-    if (skipStep) skipStep.onclick = () => { if (last) return finish(); rbObDir = 1; stepIdx++; draw(); };
+    if (skipStep) skipStep.onclick = () => { if (last) return finish(); rbObDir = 1; rbObAnimate = true; stepIdx++; draw(); };
     const skip = $('#ob-skip');
     if (skip) skip.onclick = skipSetup;
     const cancel = $('#ob-cancel');
@@ -2957,7 +3178,7 @@ function viewAccount(main, u, d) {
           <p class="mt"><button class="btn btn-green" type="submit">Save name</button></p>
         </form>
         <div class="row"><span>Course</span><span class="badge" id="a-course">${d.course ? '…' : 'Not chosen yet'}</span></div>
-        <div class="row"><span>XP / streak</span><span class="badge">⭐ ${d.xp} · 🔥 ${d.streak}</span></div>
+        <div class="row"><span>XP / streak</span><span class="badge"><span data-rb-num="${d.xp}">0</span> XP · <span data-rb-num="${d.streak}">0</span> day streak</span></div>
         ${memberSince ? `<div class="row"><span>Member since</span><span class="badge">${esc(new Date(memberSince).toLocaleDateString())}</span></div>` : ''}
       </div>
       <div class="card"><h2>Saved to your account</h2>
@@ -3046,7 +3267,7 @@ function viewAccount(main, u, d) {
     a.download = 'reviseai-my-data.json';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    toast('Your data download has started ⬇', 'success');
+    toast('Your data download has started.', 'success');
   };
   $('#a-logout').onclick = logout;
   /* Item 17: hold-to-confirm (progress fill, release cancels) AND the
@@ -3087,11 +3308,11 @@ function viewAccount(main, u, d) {
     store.set('reviseai_data_' + u.email, fresh);
     if (backendOn()) {
       const done = await Backend.deleteSavedData(u.name);
-      toast(done ? 'Saved data deleted. Fresh start 🌱'
+      toast(done ? 'Saved data deleted. Fresh start.'
                  : 'Reset on this device — account copy will clear when you reconnect.',
             done ? 'success' : 'error');
     } else {
-      toast('Saved data deleted from this device. Fresh start 🌱', 'success');
+      toast('Saved data deleted from this device. Fresh start.', 'success');
     }
     go('/app');
   }
@@ -3153,7 +3374,7 @@ function viewSetPassword() {
   if (event && (event.type === 'signup' || event.type === 'magiclink') && currentUser()) {
     history.replaceState({}, '', '/app');
     render();
-    toast('Email confirmed — welcome to ReviseAI! 🎉', 'success');
+    toast('Email confirmed — welcome to ReviseAI!', 'success');
     return;
   }
   if (event && event.type === 'error') {
