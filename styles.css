@@ -697,10 +697,10 @@ footer{border-top:1px solid var(--rb-hair);padding:40px 0 52px}
 
 /* ---------- auth / onboarding: Silk-soft glass card ---------- */
 .auth-shell{position:relative;background:
-  radial-gradient(46% 40% at 16% 8%,rgba(120,220,160,.34),transparent 70%),
+  radial-gradient(46% 40% at 16% 8%,rgba(120,220,160,.18),transparent 70%),
   radial-gradient(40% 36% at 86% 14%,rgba(130,200,250,.3),transparent 70%),var(--bg)}
 html[data-theme="dark"] .auth-shell{background:
-  radial-gradient(46% 40% at 16% 8%,rgba(48,196,94,.16),transparent 70%),
+  radial-gradient(46% 40% at 16% 8%,rgba(48,196,94,.08),transparent 70%),
   radial-gradient(40% 36% at 86% 14%,rgba(90,160,230,.12),transparent 70%),var(--bg)}
 .auth-top{padding:18px 0}
 .auth-head img{border:2px solid var(--card);box-shadow:var(--shadow-card)}
@@ -846,3 +846,11 @@ html[data-theme="dark"] .auth-shell{background:
   .main>*,.main .row,.auth-form,.toast,.rb-step-in-r,.rb-step-in-l,.rb-flip-in{animation:none!important}
   .rb-spark{display:none}
 }
+
+/* Auth contrast guard + premium FAQ markers (live-check fix) */
+.auth-shell h1,.auth-shell h2{color:var(--fg)}
+.auth-shell .sub,.auth-shell p{color:var(--muted-fg)}
+details summary{list-style:none;cursor:pointer}
+details summary::-webkit-details-marker{display:none}
+details summary::after{content:"›";float:right;font-size:22px;line-height:1;color:var(--primary);transform:rotate(90deg);transition:transform .3s cubic-bezier(.32,.72,0,1)}
+details[open] summary::after{transform:rotate(-90deg)}
