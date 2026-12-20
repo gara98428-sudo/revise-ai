@@ -102,7 +102,7 @@ export async function onRequestPost({ request, env }) {
   }
 
   const base = String(env.AI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'gpt-4o-mini';
+  const model = env.AI_MODEL || 'gpt-6-luna';
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 25000);
   let upstream;

@@ -179,7 +179,7 @@ key and the AI key are secrets and live only in dashboards.
    - `SUPABASE_ANON_KEY` — the **anon / publishable** key from the
      same page (**not** service_role)
    - `AI_API_KEY` — AI provider key (secret, dashboard only)
-   - `AI_MODEL` — optional, defaults to `gpt-4o-mini`
+   - `AI_MODEL` — optional, defaults to `gpt-6-luna`
    - `AI_BASE_URL` — optional, defaults to `https://api.openai.com/v1`
      (any OpenAI-compatible provider works)
 6. **Redeploy** the Pages project (env vars apply on next deployment),
