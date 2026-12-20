@@ -1674,13 +1674,13 @@ const RB_NAV_ICONS = {
 };
 const NAV = [
   ['/app', RB_NAV_ICONS.home, 'Dashboard'], ['/app/planner', RB_NAV_ICONS.target, 'Exam Ready'],
-  ['/app/flashcards', RB_NAV_ICONS.layers, 'Study'], ['/app/learn', RB_NAV_ICONS.book, 'Learn'],
+  ['/app/flashcards', RB_NAV_ICONS.layers, 'Flashcards'], ['/app/learn', RB_NAV_ICONS.book, 'Learn'],
   ['/app/tutor', RB_NAV_ICONS.sparkle, 'AI Tutor'], ['/app/quizzes', RB_NAV_ICONS.help, 'Quizzes'],
   ['/app/coursework', RB_NAV_ICONS.pen, 'Coursework Coach'],
   ['/app/friends', RB_NAV_ICONS.trophy, 'Friends']
 ];
 const BOTTOM_NAV = [
-  ['/app', RB_NAV_ICONS.home, 'Dashboard'], ['/app/flashcards', RB_NAV_ICONS.layers, 'Study'],
+  ['/app', RB_NAV_ICONS.home, 'Dashboard'], ['/app/flashcards', RB_NAV_ICONS.layers, 'Flashcards'],
   ['/app/learn', RB_NAV_ICONS.book, 'Learn'], ['/app/quizzes', RB_NAV_ICONS.help, 'Quizzes']
 ];
 const MORE_NAV = [
