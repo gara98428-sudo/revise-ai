@@ -153,7 +153,7 @@ function attachSwipe(wrap) {
 }
 function attachSwipes(root) { (root || document).querySelectorAll('.swipe-wrap').forEach(attachSwipe); }
 /* Item 16: drag a bottom sheet down to dismiss, spring settle on release. */
-function attachSheetDrag(sheet, onClose) {
+function attachSheetDrag(sheet, onClose) { if(rbLenis) rbLenis.stop();
   const handle = sheet.querySelector('.sheet-handle') || sheet;
   let sy = 0, dy = 0, dragging = false;
   handle.addEventListener('pointerdown', e => {
@@ -397,9 +397,9 @@ function rbDirection(from,to){
 /* Wrap a synchronous DOM swap in a view transition / WAAPI fallback.
    Re-entrancy safe: rapid taps queue only the latest render. */
 function rbTransition(update,dir){
-  if(reducedMotion()){ update(); rbEnhance(app); return; }
+  if(reducedMotion()){ update(); rbEnhance(app); rbViewFX(); return; }
   if(rbTransitioning){ rbRenderQueued=true; rbQueuedUpdate=update; rbQueuedDir=dir; return; }
-  const run=()=>{ update(); rbEnhance(app); };
+  const run=()=>{ update(); rbEnhance(app); rbViewFX(); };
   if(document.startViewTransition){
     rbTransitioning=true;
     document.documentElement.dataset.rbNav=dir||'fade';
@@ -491,6 +491,169 @@ if(window.MutationObserver){
     if(rbObsTimer) return;
     rbObsTimer=setTimeout(()=>{ rbObsTimer=null; rbEnhance(app); },30);
   }).observe(app,{childList:true,subtree:true});
+}
+
+
+/* ===== GSAP + Lenis premium layer (graceful: everything works without CDN) ===== */
+let rbLenis=null, rbLenisTick=null, rbGsapReady=false;
+function rbHasGsap(){ return typeof window!=='undefined' && !!window.gsap; }
+function rbGsapInit(){
+  if(rbGsapReady||!rbHasGsap()) return rbGsapReady;
+  try{ if(window.ScrollTrigger) gsap.registerPlugin(ScrollTrigger); rbGsapReady=true; }catch(e){}
+  return rbGsapReady;
+}
+function rbKillScrollFX(){
+  if(rbHasGsap()&&window.ScrollTrigger){ try{ ScrollTrigger.getAll().forEach(s=>s.kill()); }catch(e){} }
+  rbStopLenis();
+}
+function rbStopLenis(){
+  if(rbLenis){ try{ rbLenis.destroy(); }catch(e){} rbLenis=null; }
+  if(rbLenisTick&&rbHasGsap()){ try{ gsap.ticker.remove(rbLenisTick); }catch(e){} rbLenisTick=null; }
+  document.documentElement.classList.remove('lenis','lenis-smooth');
+}
+function rbStartLenis(){
+  /* Landing / long marketing scroll only. Never app/auth/onboarding/sheets. */
+  if(reducedMotion()||typeof window==='undefined'||!window.Lenis||location.pathname!=='/') return;
+  rbStopLenis();
+  try{
+    rbLenis=new Lenis({ syncTouch:false, smoothWheel:true, lerp:.09 });
+    if(rbGsapInit()&&window.ScrollTrigger){
+      rbLenis.on('scroll',ScrollTrigger.update);
+      rbLenisTick=t=>{ if(rbLenis) rbLenis.raf(t*1000); };
+      gsap.ticker.add(rbLenisTick); gsap.ticker.lagSmoothing(0);
+    }else{
+      const raf=t=>{ if(rbLenis){ rbLenis.raf(t); requestAnimationFrame(raf); } };
+      requestAnimationFrame(raf);
+    }
+  }catch(e){ rbLenis=null; }
+}
+/* Readiness / score ring: SVG stroke draw, GSAP or CSS fallback */
+function rbSetRing(wrap,pct){
+  if(!wrap) return;
+  pct=Math.max(0,Math.min(100,Math.round(pct||0)));
+  const circle=wrap.querySelector('.rb-ring-fg'), label=wrap.querySelector('.rb-ring-num');
+  if(circle){
+    const r=Number(circle.getAttribute('r'))||34, c=2*Math.PI*r;
+    circle.style.strokeDasharray=String(c);
+    const target=c*(1-pct/100);
+    if(rbGsapInit()&&!reducedMotion()){
+      gsap.fromTo(circle,{strokeDashoffset:c},{strokeDashoffset:target,duration:.9,ease:'power3.out',overwrite:true});
+    }else{ circle.style.transition=reducedMotion()?'none':'stroke-dashoffset .8s '+RB_EASE;
+      circle.style.strokeDashoffset=String(c);
+      requestAnimationFrame(()=>{ circle.style.strokeDashoffset=String(target); }); }
+  }
+  if(label){ label.dataset.rbNum=pct; label.dataset.rbSuffix='%'; delete label.dataset.rbNumDone;
+    animateCount(label,pct,'%'); }
+}
+function rbRingHTML(pct,label){
+  return `<div class="rb-ring-wrap" data-rb-ring="${pct||0}" role="img" aria-label="${esc(label||'Progress')} ${pct||0} percent">
+    <svg class="rb-ring" viewBox="0 0 84 84" aria-hidden="true">
+      <circle class="rb-ring-bg" cx="42" cy="42" r="34"/>
+      <circle class="rb-ring-fg" cx="42" cy="42" r="34"/>
+    </svg><span class="rb-ring-num">0%</span></div>`;
+}
+function rbGsapStagger(scope,sel){
+  if(!scope||reducedMotion()||!rbGsapInit()) return;
+  const els=[...scope.querySelectorAll(sel)].slice(0,12);
+  if(!els.length) return;
+  gsap.from(els,{y:18,opacity:0,duration:.55,ease:'power3.out',stagger:.05,clearProps:'transform,opacity',overwrite:'auto'});
+}
+/* Interactive AI demo tabs (landing) */
+function rbDemoTabs(root){
+  const wrap=root.querySelector('[data-rb-demo]'); if(!wrap||wrap.dataset.rbDemoOn) return;
+  wrap.dataset.rbDemoOn='1';
+  const tabs=[...wrap.querySelectorAll('[role="tab"]')], panels=[...wrap.querySelectorAll('[role="tabpanel"]')];
+  const show=i=>{
+    tabs.forEach((tb,j)=>{ tb.classList.toggle('active',j===i); tb.setAttribute('aria-selected',j===i?'true':'false'); });
+    panels.forEach((pn,j)=>{
+      const on=j===i; pn.hidden=!on; pn.classList.toggle('active',on);
+      if(on){
+        pn.querySelectorAll('[data-rb-ring]').forEach(r=>rbSetRing(r,Number(r.dataset.rbRing)||0));
+        pn.querySelectorAll('.rb-demo-check path').forEach(path=>{
+          path.style.animation='none'; void path.getBoundingClientRect(); path.style.animation=''; });
+        if(rbGsapInit()&&!reducedMotion())
+          gsap.from(pn.children,{y:14,opacity:0,duration:.45,ease:'power3.out',stagger:.06,clearProps:'transform,opacity'});
+        const type=pn.querySelector('[data-rb-type]');
+        if(type&&!reducedMotion()){
+          const full=type.dataset.rbType; type.textContent=''; let k=0;
+          clearInterval(type._rbT);
+          type._rbT=setInterval(()=>{ k+=2; type.textContent=full.slice(0,k);
+            if(k>=full.length) clearInterval(type._rbT); },24);
+        }else if(type){ type.textContent=type.dataset.rbType; }
+      }
+    });
+  };
+  tabs.forEach((tb,i)=>{ tb.addEventListener('click',()=>show(i)); });
+  show(0);
+}
+/* FAQ smooth height (details stays semantic + no-JS safe) */
+function rbFaqFX(root){
+  root.querySelectorAll('details.rb-faq').forEach(d=>{
+    if(d.dataset.rbFaqOn) return; d.dataset.rbFaqOn='1';
+    const sum=d.querySelector('summary'); if(!sum) return;
+    sum.addEventListener('click',e=>{
+      if(reducedMotion()||!rbGsapInit()) return;
+      e.preventDefault();
+      const body=[...d.children].filter(c=>c!==sum);
+      if(d.open){
+        gsap.to(body,{height:0,opacity:0,duration:.28,ease:'power2.inOut',
+          onComplete:()=>{ d.open=false; gsap.set(body,{clearProps:'height,opacity'}); }});
+      }else{
+        d.open=true;
+        gsap.from(body,{height:0,opacity:0,duration:.38,ease:'power3.out',clearProps:'height,opacity'});
+      }
+    });
+  });
+}
+/* Landing: GSAP hero timeline + ScrollTrigger reveals/parallax + Lenis */
+function rbLandingFX(){
+  rbDemoTabs(app); rbFaqFX(app);
+  app.querySelectorAll('[data-rb-ring]').forEach(r=>rbSetRing(r,Number(r.dataset.rbRing)||0));
+  if(reducedMotion()) return;
+  rbStartLenis();
+  if(!rbGsapInit()) return;
+  const tl=gsap.timeline({defaults:{ease:'expo.out'}});
+  tl.from('.hero .pill',{y:16,opacity:0,duration:.7})
+    .from('.hero .rb-rot-line',{y:18,opacity:0,duration:.7},'-=.45')
+    .from('.hero .sub',{y:18,opacity:0,duration:.7},'-=.5')
+    .from('.hero-ctas .btn',{y:16,opacity:0,duration:.6,stagger:.08},'-=.45')
+    .from('.hero .ticks span',{y:10,opacity:0,duration:.5,stagger:.06},'-=.4')
+    .from('.mascot-zone img',{y:26,opacity:0,scale:.96,duration:.9},'-=.7')
+    .from('.rb-swap',{y:30,opacity:0,duration:.8},'-=.65');
+  gsap.to('.mascot-zone img',{y:-10,duration:2.6,ease:'sine.inOut',yoyo:true,repeat:-1});
+  if(window.ScrollTrigger){
+    gsap.to('.mascot-zone',{y:-36,ease:'none',
+      scrollTrigger:{trigger:'.hero',start:'top top',end:'bottom top',scrub:.6}});
+    app.querySelectorAll('.block').forEach(sec=>{
+      const cards=sec.querySelectorAll('.card,.rb-subject,.rb-step,.rb-stat,.rb-demo-panel,.rb-progress-card');
+      if(cards.length) gsap.from(cards,{y:28,opacity:0,duration:.7,ease:'power3.out',stagger:.07,
+        clearProps:'transform,opacity',
+        scrollTrigger:{trigger:sec,start:'top 82%',once:true}});
+      const h=sec.querySelector('h2');
+      if(h) gsap.from(h,{y:20,opacity:0,filter:'blur(6px)',duration:.7,ease:'power3.out',
+        clearProps:'transform,opacity,filter',
+        scrollTrigger:{trigger:sec,start:'top 85%',once:true}});
+    });
+    ScrollTrigger.refresh();
+  }
+}
+/* Per-view FX after every render: kill old triggers, Lenis landing-only */
+function rbViewFX(){
+  const path=location.pathname.replace(/\/+$/,'')||'/';
+  if(path!=='/') rbKillScrollFX();
+  if(path==='/'){ rbLandingFX(); return; }
+  app.querySelectorAll('[data-rb-ring]').forEach(r=>rbSetRing(r,Number(r.dataset.rbRing)||0));
+  if(reducedMotion()) return;
+  if(path.startsWith('/app')){
+    rbGsapStagger(app,'.main .card');
+    if(rbGsapInit()){
+      const rects=app.querySelectorAll('.main svg rect');
+      if(rects.length) gsap.from(rects,{scaleY:0,transformOrigin:'50% 100%',duration:.6,ease:'power3.out',stagger:.05,clearProps:'transform'});
+      const dots=app.querySelectorAll('.rb-week-dot.on');
+      if(dots.length) gsap.from(dots,{scale:0,duration:.4,ease:'back.out(2)',stagger:.05,clearProps:'transform'});
+    }
+  }
+  if(path==='/auth') rbGsapStagger(app,'.auth-inner > *');
 }
 
 /* Skeleton handoff: grey shapes matching content, never a bare text card. */
@@ -867,6 +1030,51 @@ function viewLanding() {
         <article class="rb-step reveal"><div class="rb-num">1</div><h3>Pick your subjects</h3><p>Choose your level, exam board and up to six subjects. Your first pick opens first.</p></article>
         <article class="rb-step reveal"><div class="rb-num">2</div><h3>Study in short bursts</h3><p>Flashcards, lessons, quizzes by topic and an AI tutor when you get stuck.</p></article>
         <article class="rb-step reveal"><div class="rb-num">3</div><h3>Fix what you got wrong</h3><p>Wrong answers resurface on a spaced schedule, and readiness shows your weakest units first.</p></article>
+      </div>
+    </section>
+
+    <section class="block" id="ai-demo">
+      <p class="rb-eyebrow">Try the tools</p>
+      <h2>See ReviseAI <span class="green">think.</span></h2>
+      <p class="lede">Tap a tool. This is the real experience, in miniature.</p>
+      <div class="rb-demo" data-rb-demo>
+        <div class="rb-demo-tabs" role="tablist" aria-label="ReviseAI tool demos">
+          <button type="button" role="tab" aria-selected="true">Flashcards</button>
+          <button type="button" role="tab" aria-selected="false">AI Tutor</button>
+          <button type="button" role="tab" aria-selected="false">Quiz</button>
+          <button type="button" role="tab" aria-selected="false">Coursework</button>
+        </div>
+        <div class="rb-demo-panel" role="tabpanel">
+          <span class="rb-tag">Biology · Cells</span>
+          <p class="rb-demo-q">What does the mitochondria release?</p>
+          <p class="rb-demo-a">Energy from respiration — tap, flip, grade yourself, and weak cards come back sooner.</p>
+          <div class="rb-demo-foot"><span>Deck progress</span><span class="bar"><i style="width:72%"></i></span><b>72%</b></div>
+        </div>
+        <div class="rb-demo-panel" role="tabpanel" hidden>
+          <span class="rb-tag">AI Tutor</span>
+          <p class="rb-demo-q">Why does demand fall when price rises?</p>
+          <p class="rb-demo-a" data-rb-type="Fewer buyers can afford it, and substitutes look better value — so quantity demanded contracts along the curve."></p>
+          <div class="rb-demo-foot"><span>Marked against your board's scheme</span></div>
+        </div>
+        <div class="rb-demo-panel" role="tabpanel" hidden>
+          <span class="rb-tag">Quiz · by topic</span>
+          <p class="rb-demo-q">Questions matched to your specification, weakest topics first.</p>
+          <div class="rb-demo-score">${rbRingHTML(80,'Example quiz score')}<p>Score, XP and wrong answers tracked automatically — missed questions resurface in 1, 3 and 7 days.</p></div>
+        </div>
+        <div class="rb-demo-panel" role="tabpanel" hidden>
+          <span class="rb-tag">BTEC Coursework Coach</span>
+          <p class="rb-demo-q">Your draft, checked against real criteria.</p>
+          <ul class="rb-demo-criteria">
+            <li><svg class="rb-demo-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg>Pass criteria met</li>
+            <li><svg class="rb-demo-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg>Merit: analysis evidenced</li>
+            <li class="pending"><span class="rb-demo-dot"></span>Distinction: one more evaluation point</li>
+          </ul>
+        </div>
+      </div>
+      <div class="rb-progress-grid">
+        <article class="card rb-progress-card reveal">${rbRingHTML(64,'Example readiness')}<h3>Readiness by unit</h3><p>Red, amber, green per unit — weakest first, so every session counts.</p></article>
+        <article class="card rb-progress-card reveal"><div class="rb-week-dots" aria-hidden="true">${['M','T','W','T','F','S','S'].map((x,i)=>`<span class="rb-week-dot${i<5?' on':''}">${x}</span>`).join('')}</div><h3>Streaks that forgive</h3><p>Little and often, with freezes banked for busy days.</p></article>
+        <article class="card rb-progress-card reveal"><div class="rb-mini-bars" aria-hidden="true">${[38,55,44,70,62,86].map(h=>`<i style="height:${h}%"></i>`).join('')}</div><h3>XP you can see</h3><p>Every deck, lesson and quiz moves the graph.</p></article>
       </div>
     </section>
     <section class="block">
@@ -1450,6 +1658,12 @@ function viewDashboard(main, u, d) {
       <div class="card stat"><div class="num"><span data-rb-num="${d.decks.reduce((n, x) => n + x.cards.length, 0)}">0</span></div><div class="lbl">Flashcards</div></div>
       <div class="card stat"><div class="num">${nextExam ? '<span data-rb-num="'+daysLeft+'">0</span>' : '—'}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'No exam set'}</div></div>
     </div>
+
+    <div class="card rb-dash-progress">
+      <div class="rb-dash-ring">${rbRingHTML(0,'Overall readiness')}<div><h2>Overall readiness</h2>
+      <p class="small" id="rb-ready-label">Study anything and this ring fills with your real readiness.</p></div></div>
+      <div class="rb-week-dots" aria-label="Active days this week">${d.activity.map((v,i)=>`<span class="rb-week-dot${v>0?' on':''}" title="${days[i]}: ${v} XP">${days[i][0]}</span>`).join('')}</div>
+    </div>
     <div class="grid2">
       <div class="card"><h2>Progress this week (XP)</h2>
         <svg viewBox="0 0 390 160" width="100%" role="img" aria-label="XP earned each day this week">${bars}</svg>
@@ -1503,6 +1717,9 @@ function viewDashboard(main, u, d) {
           red / amber / green per unit — weakest first.</p>`;
         return;
       }
+      const rbAvg=Math.round(scored.reduce((n,r)=>n+r.pct,0)/scored.length);
+      rbSetRing(main.querySelector('.rb-dash-ring [data-rb-ring]'),rbAvg);
+      const rbLbl=$('#rb-ready-label'); if(rbLbl) rbLbl.textContent='Average across '+scored.length+' scored units in '+courseLabel(course)+'. Weakest units first, below.';
       el.innerHTML = `<p class="small">${esc(courseLabel(course))}${ms ? ' · Memory Strength ' + ms.pct + '%' : ''}
         ${ms && ms.due ? ' · <a href="/app/flashcards" data-link>' + ms.due + ' wrong answers due</a>' : ''}</p>` +
         scored.slice(0, 6).map(r => `<div class="row"><span><strong style="color:var(--heading)">${esc(r.title)}</strong><br>
@@ -2286,11 +2503,13 @@ function viewQuizzes(main, d) {
     if (state.idx >= state.questions.length) {
       const pct = Math.round((state.score / state.questions.length) * 100);
       zone.innerHTML = `<div class="card center"><h2>${pct >= 70 ? 'Strong work!' : 'Good effort — keep going'}</h2>
+        <div class="rb-demo-score" style="justify-content:center">${rbRingHTML(pct,'Quiz score')}</div>
         <p style="font-size:20px">You scored <strong style="color:var(--heading)"><span data-rb-num="${state.score}">0</span>/${state.questions.length} (<span data-rb-num="${pct}" data-rb-suffix="%">0%</span>)</strong>
         and earned ${state.score * 10} XP.</p>
         <p class="btn-row" style="justify-content:center">
           <button class="btn btn-green" id="retry">New quiz</button>
           <a class="btn btn-ghost" href="/app/learn" data-link>Review lessons</a></p></div>`;
+      rbEnhance(zone); zone.querySelectorAll('[data-rb-ring]').forEach(r=>rbSetRing(r,Number(r.dataset.rbRing)||0));
       if (pct >= 70) rbClickSpark(zone.querySelector('.card'));
       $('#retry').onclick = () => { state = null; draw(); };
       return;
