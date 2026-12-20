@@ -31,6 +31,56 @@ function toast(msg, kind) {
   setTimeout(() => t.remove(), 4200);
 }
 
+/* ---------------- UI/UX Tier 1 helpers ---------------- */
+const reducedMotion = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
+/* Skeleton handoff: grey shapes matching content, never a bare text card. */
+function skeletonHTML(rows) {
+  const n = rows || 3;
+  return '<div class="skeleton" role="status" aria-label="Loading">' +
+    '<div class="sk sk-title"></div>' +
+    Array.from({ length: n }, () => '<div class="sk sk-row"></div>').join('') + '</div>';
+}
+/* Button-to-progress + drawn tick (item 8). */
+function btnBusy(btn, label) {
+  if (!btn) return;
+  btn.disabled = true; btn.dataset.label = btn.innerHTML;
+  btn.innerHTML = '<span class="spinner" aria-hidden="true"></span>' + esc(label || 'Working…');
+}
+function btnDone(btn, label) {
+  if (!btn) return;
+  btn.innerHTML = '<svg class="tick-draw" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg>' + esc(label || 'Done');
+  setTimeout(() => { if (btn.isConnected) { btn.disabled = false; if (btn.dataset.label) btn.innerHTML = btn.dataset.label; } }, 1400);
+}
+function btnReset(btn) {
+  if (!btn) return;
+  btn.disabled = false;
+  if (btn.dataset.label) btn.innerHTML = btn.dataset.label;
+}
+/* Number odometer (item 9): counts from last shown value to new value. */
+function animateCount(el, to, suffix) {
+  if (!el) return;
+  suffix = suffix || '';
+  const key = 'reviseai_count_' + (el.dataset.countKey || '');
+  let from = 0;
+  try { from = Number(sessionStorage.getItem(key)) || 0; } catch (e) {}
+  try { sessionStorage.setItem(key, String(to)); } catch (e) {}
+  if (reducedMotion() || from === to) { el.textContent = to + suffix; return; }
+  const t0 = performance.now(), dur = 650;
+  const step = now => {
+    const k = Math.min(1, (now - t0) / dur);
+    el.textContent = Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3))) + suffix;
+    if (k < 1 && el.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+/* Continue where you left off + smart-default prefs (items 1, 6). */
+function trackActivity(d, type, label, path, meta) {
+  ensureData(d);
+  d.lastActivity = { type, label, path, at: new Date().toISOString(), meta: meta || {} };
+  saveData(d);
+}
+function setPref(d, key, val) { ensureData(d); d.prefs[key] = val; saveData(d); }
+
 /* ---------------- logo + mascot (original artwork, embedded in assets.js) ---------------- */
 const ASSETS = window.REVISEAI_ASSETS || {};
 const icon = paths => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
@@ -101,7 +151,7 @@ function emptyState() {
     course: null, courses: [], friends: [],
     outcomes: {}, criteriaTicks: {},
     streakInfo: { freezes: 0, lastStudy: null, prevStreak: 0, repairFor: null, freezeAwarded: [] },
-    decks: [], onboarding: null
+    decks: [], onboarding: null, lastActivity: null, prefs: {}
   };
 }
 function data() {
@@ -162,7 +212,7 @@ function loadCourseData(course) {
   ]).then(([core, overlay]) => ({ core, overlay }));
 }
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-const loadingHTML = what => `<div class="card empty">Loading ${esc(what)}…</div>`;
+const loadingHTML = what => `<div class="card" aria-label="Loading ${esc(what)}">${skeletonHTML(3)}</div>`;
 const errorHTML = what => `<div class="card empty">Could not load ${esc(what)}. Check your connection and refresh the page.</div>`;
 
 /* Level -> Board -> Subject picker, only offered courses. Persists d.course. */
@@ -280,6 +330,7 @@ function viewLanding() {
           <a class="btn btn-grad btn-xl" href="${signup}" data-link>Start free ${ICONS.arrowRight}</a>
           <a class="btn btn-outline btn-xl" href="/app" data-link>Open dashboard</a>
         </div>
+        <p class="free-upfront">Everything free. No card, no paywall.</p>
         <div class="ticks"><span><span class="tick-green">${ICONS.target}</span>Personalised plans</span><span><span class="tick-yellow">${ICONS.trophy}</span>Friend leaderboards</span><span><span class="tick-purple">${ICONS.brain}</span>AI tutor &amp; marking</span></div>
       </div>
       <div class="mascot-zone"><img src="${ASSETS.mascot}" alt="ReviseAI green brain mascot wearing glasses, with books and stars"></div>
@@ -375,21 +426,62 @@ function viewAuth() {
           <p>${signup ? 'Plan smarter. Revise faster. Achieve more.' : 'Pick up where you left off 🔥'}</p>
         </div>
         <form class="auth-form" id="auth-form" novalidate>
-          ${signup ? `<div class="field"><label for="f-name">What's your name?</label><input id="f-name" name="name" type="text" autocomplete="name" required maxlength="50" placeholder="Alex"></div>` : ''}
+          ${signup ? `<div class="field"><label for="f-name">What's your name?</label><input id="f-name" name="name" type="text" autocomplete="name" required maxlength="50" placeholder="Alex" aria-describedby="err-name"><p class="field-msg" id="err-name" role="alert"></p></div>` : ''}
           <div class="field"><label for="f-email">Email</label>
-          <input id="f-email" name="email" type="email" autocomplete="email" required placeholder="you@school.com" value="${esc(email)}"></div>
+          <input id="f-email" name="email" type="email" autocomplete="email" required placeholder="you@school.com" value="${esc(email)}" aria-describedby="err-email"><p class="field-msg" id="err-email" role="alert"></p></div>
           <div class="field"><label for="f-pass">Password</label>
-          <input id="f-pass" name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required minlength="6" placeholder="••••••••">
+          <input id="f-pass" name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required minlength="6" placeholder="••••••••" aria-describedby="err-pass"><p class="field-msg" id="err-pass" role="alert"></p>
+          ${signup ? '<div class="pw-meter" aria-hidden="true"><i id="pw-bar"></i></div>' : ''}
           ${signup ? '' : '<button type="button" class="forgot" id="forgot">Forgot password?</button>'}</div>
           ${notice ? `<div class="auth-notice" role="alert"><p>${esc(notice.text)}</p>
             ${notice.resendEmail ? '<button type="button" class="btn btn-ghost btn-sm" id="notice-resend">Resend confirmation email</button>' : ''}
             </div>` : ''}
           <button class="btn btn-green btn-lg btn-block" type="submit">${signup ? 'Create my account' : 'Log in'}</button>
+          ${signup ? '<p class="free-upfront center">Everything free. No card, no paywall.</p>' : ''}
         </form>
         <p class="switch">${signup ? 'Already a member? ' : 'New here? '}
           <button type="button" id="switch">${signup ? 'Log in' : 'Sign up free'}</button></p>
       </div></main>
     </div>`;
+    /* Inline validation: error under the field, tick when fixed. */
+    const setMsg = (input, msg, ok) => {
+      const el = document.getElementById('err-' + input.id.slice(2));
+      if (!el) return;
+      el.textContent = msg || '';
+      el.className = 'field-msg' + (msg ? (ok ? ' ok' : ' bad') : '');
+      input.classList.toggle('invalid', !!msg && !ok);
+      input.classList.toggle('valid', !!ok);
+    };
+    const checkName = () => {
+      const el = $('#f-name'); if (!el) return true;
+      const v = el.value.trim();
+      if (!v) { setMsg(el, 'Tell us your name so we can say hello properly.'); return false; }
+      setMsg(el, '✓ Looks good', true); return true;
+    };
+    const checkEmail = () => {
+      const el = $('#f-email'), v = el.value.trim();
+      if (!v) { setMsg(el, 'Enter your email address.'); return false; }
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(v)) { setMsg(el, 'That email looks incomplete — check for an @ and a domain like gmail.com.'); return false; }
+      setMsg(el, '✓ Email looks good', true); return true;
+    };
+    const checkPass = () => {
+      const el = $('#f-pass'), v = el.value;
+      const bar = $('#pw-bar');
+      if (bar) {
+        const score = Math.min(4, (v.length >= 6) + (v.length >= 10) + (/\d/.test(v)) + (/[A-Z]/.test(v) || /[^A-Za-z0-9]/.test(v)));
+        bar.style.width = (score * 25) + '%';
+        bar.className = score <= 1 ? 'weak' : score <= 2 ? 'okay' : 'strong';
+      }
+      if (!v) { setMsg(el, 'Enter your password.'); return false; }
+      if (signup && v.length < 6) { setMsg(el, 'Password needs at least 6 characters.'); return false; }
+      setMsg(el, signup ? (v.length >= 10 && /\d/.test(v) ? '✓ Strong password' : '✓ Okay — longer with a number is stronger') : '✓ Ready', true);
+      return true;
+    };
+    [['#f-name', checkName], ['#f-email', checkEmail], ['#f-pass', checkPass]].forEach(([sel, fn]) => {
+      const el = $(sel); if (!el) return;
+      el.addEventListener('blur', fn);
+      el.addEventListener('input', () => { if (el.classList.contains('invalid') || sel === '#f-pass') fn(); });
+    });
     const nr = $('#notice-resend');
     if (nr) nr.onclick = e => resend(notice.resendEmail, e.target);
     $('#switch').onclick = () => {
@@ -413,12 +505,18 @@ function viewAuth() {
     $('#auth-form').onsubmit = async e => {
       e.preventDefault();
       const form = e.target;
-      if (!form.checkValidity()) { form.reportValidity(); return; }
+      const checks = [checkEmail(), checkPass()];
+      if (signup) checks.unshift(checkName());
+      if (checks.includes(false)) {
+        const bad = form.querySelector('input.invalid');
+        if (bad) bad.focus();
+        return;
+      }
       const em = $('#f-email').value.trim().toLowerCase();
       const pass = $('#f-pass').value;
       const btn = form.querySelector('button[type="submit"]');
       email = em;
-      btn.disabled = true; btn.textContent = 'Loading...';
+      btnBusy(btn, signup ? 'Creating account…' : 'Logging in…');
       if (backendOn()) {
         try {
           if (signup) {
@@ -431,12 +529,14 @@ function viewAuth() {
             }
             if (!store.get('reviseai_data_' + em, null)) store.set('reviseai_data_' + em, emptyState());
             await syncDown();
+            btnDone(btn, 'Account created');
             toast('Welcome to ReviseAI, ' + name.split(' ')[0] + '! 🎉', 'success');
             go('/app');
           } else {
             await Backend.signIn(em, pass);
             await syncDown();
             const u = currentUser();
+            btnDone(btn, 'Welcome back');
             toast('Welcome back' + (u ? ', ' + u.name.split(' ')[0] : '') + '! 🔥', 'success');
             go('/app');
           }
@@ -466,7 +566,7 @@ function viewAuth() {
       const all = users();
       if (signup) {
         const name = $('#f-name').value.trim();
-        if (all[em]) { toast('An account with that email already exists. Log in instead.', 'error'); draw(); return; }
+        if (all[em]) { notice = { text: 'An account with that email already exists. Log in instead.' }; draw(); return; }
         all[em] = { name, email: em, passHash: demoHash(em + ':' + pass), created: Date.now() };
         store.set('reviseai_users', all);
         store.set('reviseai_data_' + em, emptyState());
@@ -475,8 +575,8 @@ function viewAuth() {
         go('/app');
       } else {
         const u = all[em];
-        if (!u) { toast('No account found for that email. Sign up free to get started.', 'error'); draw(); return; }
-        if (u.passHash !== demoHash(em + ':' + pass)) { toast('Incorrect password. Try again or use Forgot password.', 'error'); draw(); return; }
+        if (!u) { notice = { text: 'No account found for that email. Sign up free to get started.' }; draw(); return; }
+        if (u.passHash !== demoHash(em + ':' + pass)) { notice = { text: 'Incorrect password. Try again or use Forgot password.' }; draw(); return; }
         store.set('reviseai_session', { email: em });
         toast('Welcome back, ' + u.name.split(' ')[0] + '! 🔥', 'success');
         go('/app');
@@ -484,6 +584,124 @@ function viewAuth() {
     };
   }
   draw();
+}
+
+
+/* ---------------- forgiving search (item 2) ---------------- */
+const SEARCH_SYNONYMS = {
+  chem: 'chemistry', bio: 'biology', phys: 'physics', maths: 'mathematics maths',
+  math: 'mathematics maths', eng: 'english', lit: 'literature', lang: 'language',
+  psych: 'psychology', biz: 'business', econ: 'economics', geo: 'geography',
+  hist: 'history', cs: 'computer science', computing: 'computer science',
+  pe: 'physical education sport', re: 'religious studies', rs: 'religious studies',
+  dt: 'design technology', hsc: 'health social care', it: 'information technology',
+  criteria: 'coursework coach', pmd: 'coursework coach', 'p/m/d': 'coursework coach',
+  assignment: 'coursework coach', coursework: 'coursework coach',
+  cards: 'flashcards', deck: 'flashcards', test: 'quizzes', exam: 'quizzes planner'
+};
+const normText = s => String(s || '').toLowerCase().replace(/[^a-z0-9/ ]/g, ' ').replace(/\s+/g, ' ').trim();
+function editDist(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    dp[i][j] = Math.min(dp[i-1][j] + 1, dp[i][j-1] + 1, dp[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return dp[a.length][b.length];
+}
+function lcsLen(a, b) {
+  const dp = new Array(b.length + 1).fill(0);
+  for (const ca of a) { let prev = 0;
+    for (let j = 1; j <= b.length; j++) { const tmp = dp[j];
+      dp[j] = ca === b[j-1] ? prev + 1 : Math.max(dp[j], dp[j-1]); prev = tmp; } }
+  return dp[b.length];
+}
+const isSubseq = (q, s) => { let i = 0; for (const ch of s) if (ch === q[i]) i++; return i >= q.length; };
+/* Score a query against a label: exact/partial/synonym/typo tolerant. */
+function fuzzyScore(query, label) {
+  const q = normText(query), l = normText(label);
+  if (!q) return 0;
+  const expanded = q.split(' ').map(w => SEARCH_SYNONYMS[w] || w).join(' ');
+  if (l.includes(expanded) || l.includes(q)) return 100 - Math.min(40, l.length);
+  let score = 0;
+  for (const qw of expanded.split(' ')) {
+    let best = 0;
+    for (const lw of l.split(' ')) {
+      if (lw.length < 3) continue;
+      if (lw.startsWith(qw) || (lw.length >= 4 && qw.startsWith(lw))) best = Math.max(best, 30);
+      else if (lw.includes(qw)) best = Math.max(best, 22);
+      else if (qw.length >= 4 && editDist(qw, lw) <= (qw.length > 6 ? 2 : 1)) best = Math.max(best, 26);
+      else if (qw.length >= 5 && lcsLen(qw, lw) / Math.min(qw.length, lw.length) >= 0.7) best = Math.max(best, 24);
+      else if (qw.length >= 3 && isSubseq(qw, lw)) best = Math.max(best, 10);
+    }
+    if (!best) return 0; // every query word must match somehow
+    score += best;
+  }
+  return score;
+}
+function mountSearch(root, d) {
+  const btn = root.querySelector('#search-toggle');
+  const box = root.querySelector('#search-box');
+  const input = root.querySelector('#search-input');
+  const results = root.querySelector('#search-results');
+  let catalog = null, timer = null;
+  btn.onclick = () => {
+    const open = box.classList.toggle('open');
+    btn.setAttribute('aria-expanded', open);
+    if (open) { input.focus(); if (!catalog) loadCatalog().then(c => { catalog = c; }).catch(() => {}); }
+    else results.innerHTML = '';
+  };
+  function goCourse(course, dest) {
+    d.course = { level: course.level, board: course.board, slug: course.slug };
+    setPref(d, 'lastCourse', courseKey(course));
+    go(dest || '/app/learn');
+  }
+  function render(q) {
+    if (!q.trim()) { results.innerHTML = ''; return; }
+    if (!catalog) { results.innerHTML = skeletonHTML(2); return; }
+    const nq = normText(q);
+    const dest = /flashcard|deck|cards/.test(nq) ? '/app/flashcards'
+      : /quiz|test|question/.test(nq) ? '/app/quizzes' : '/app/learn';
+    let html = '';
+    if (/criteria|p\/m\/d|pmd|coursework|assignment/.test(nq))
+      html += `<button type="button" class="search-hit" data-go="/app/coursework">
+        <strong>📝 Coursework Coach</strong><span>P/M/D criteria, unit by unit</span></button>`;
+    const hits = catalog.map(c => ({ c, s: fuzzyScore(q, c.subject + ' ' + c.level + ' ' + c.boardLabel) }))
+      .filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 8);
+    html += hits.map(({ c }) => `<button type="button" class="search-hit" data-course="${esc(courseKey(c))}">
+      <strong>${esc(c.subject)}</strong><span>${esc(c.level)} · ${esc(c.boardLabel)}${c.specCode ? ' · ' + esc(c.specCode) : ''}</span></button>`).join('');
+    results.innerHTML = html || '<p class="small search-none">No matches — try a subject name, e.g. Chemistry or Business.</p>';
+    results.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
+    results.querySelectorAll('[data-course]').forEach(b => b.onclick = () => {
+      const c = catalog.find(x => courseKey(x) === b.dataset.course);
+      if (c) goCourse(c, dest);
+    });
+    /* Topics inside the current course (one course file, cached). */
+    const cur = d.course && catalog.find(c => courseKey(c) === courseKey(d.course));
+    if (cur && q.trim().length >= 3) loadCourseData(cur).then(({ core }) => {
+      if (input.value !== q || !results.isConnected) return;
+      const topics = [];
+      (core.topics || []).forEach(tp => {
+        if (fuzzyScore(q, tp.title) > 0) topics.push(tp.title);
+        (tp.subtopics || []).forEach(st => { if (fuzzyScore(q, st.title) > 0) topics.push(st.title); });
+      });
+      const uniq = [...new Set(topics)].slice(0, 4);
+      if (!uniq.length) return;
+      const none = results.querySelector('.search-none'); if (none) none.remove();
+      results.insertAdjacentHTML('beforeend', uniq.map(tp =>
+        `<button type="button" class="search-hit" data-topic="${esc(tp)}">
+          <strong>${esc(tp)}</strong><span>Topic in ${esc(courseLabel(cur))} — practise it</span></button>`).join(''));
+      results.querySelectorAll('[data-topic]').forEach(b => b.onclick = () => {
+        try { localStorage.setItem('reviseai_practise', JSON.stringify(
+          { course: courseKey(cur), topic: b.dataset.topic })); } catch (e) {}
+        go('/app/quizzes');
+      });
+    }).catch(() => {});
+  }
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(() => render(input.value), 140); };
+  input.onkeydown = e => {
+    if (e.key === 'Escape') { box.classList.remove('open'); results.innerHTML = ''; btn.focus(); }
+    if (e.key === 'Enter') { const first = results.querySelector('.search-hit'); if (first) first.click(); }
+  };
 }
 
 /* ---------------- logged-in app ---------------- */
@@ -494,11 +712,22 @@ const NAV = [
   ['/app/coursework', '📝', 'Coursework Coach'], ['/app/set-tasks', '⏱️', 'Set Tasks'],
   ['/app/friends', '🏆', 'Friends']
 ];
+const BOTTOM_NAV = [
+  ['/app', '🏠', 'Dashboard'], ['/app/flashcards', '🃏', 'Flashcards'],
+  ['/app/learn', '📚', 'Learn'], ['/app/quizzes', '❓', 'Quizzes']
+];
+const MORE_NAV = [
+  ['/app/planner', '🎯', 'Exam Ready planner'], ['/app/tutor', '🤖', 'AI Tutor'],
+  ['/app/coursework', '📝', 'Coursework Coach'], ['/app/set-tasks', '⏱️', 'Set Tasks'],
+  ['/app/friends', '🏆', 'Friends'], ['/app/account', '👤', 'Account']
+];
 function viewApp(path) {
   const u = currentUser();
   const d = data();
+  ensureData(d);
   const links = NAV.map(n =>
     `<a href="${n[0]}" data-link class="${path === n[0] ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('');
+  const inMore = MORE_NAV.some(n => n[0] === path);
   app.innerHTML = `
   <div class="app-shell">
     <aside class="side">${logo()}<nav>${links}
@@ -506,13 +735,40 @@ function viewApp(path) {
       <div class="who"><a href="/app/account" data-link style="padding:0"><strong style="color:var(--heading)">${esc(u.name)}</strong></a><br>${esc(u.email)}
         <p><button class="btn btn-ghost btn-sm" id="logout">Log out</button> ${themeBtn()}</p></div>
     </aside>
-    <main class="main" id="main"></main>
-    <nav class="bottom-nav">${NAV.map(n =>
-      `<a href="${n[0]}" data-link class="${path === n[0] ? 'active' : ''}"><span style="font-size:19px">${n[1]}</span>${n[2].replace('Exam Ready', 'Planner').replace('AI Tutor', 'Tutor').replace('Coursework Coach', 'Coach').replace('Set Tasks', 'Tasks')}</a>`).join('')}
+    <div class="app-main-wrap">
+      <header class="app-top">
+        <span class="app-top-logo">${logo()}</span>
+        <div class="search-wrap" id="search-box">
+          <button type="button" class="icon-btn" id="search-toggle" aria-label="Search subjects and topics" aria-expanded="false">🔍</button>
+          <input id="search-input" type="search" placeholder="Search subjects, topics, criteria…" aria-label="Search subjects and topics" autocomplete="off">
+          <div class="search-results" id="search-results"></div>
+        </div>
+      </header>
+      <main class="main" id="main"></main>
+    </div>
+    <nav class="bottom-nav" aria-label="Main">${BOTTOM_NAV.map(n =>
+      `<a href="${n[0]}" data-link class="${path === n[0] ? 'active' : ''}"><span style="font-size:19px">${n[1]}</span>${n[2]}</a>`).join('')}
+      <button type="button" class="more-btn ${inMore ? 'active' : ''}" id="more-btn" aria-haspopup="true" aria-expanded="false">
+        <span style="font-size:19px">☰</span>More</button>
     </nav>
+    <div class="more-sheet" id="more-sheet" hidden role="menu" aria-label="More">
+      ${MORE_NAV.map(n => `<a href="${n[0]}" data-link role="menuitem" class="${path === n[0] ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
+      <button type="button" class="more-logout" id="logout-more">🚪 Log out</button>
+    </div>
   </div>`;
+  mountSearch(app, d);
+  const sheet = $('#more-sheet'), moreBtn = $('#more-btn');
+  moreBtn.onclick = () => {
+    const open = sheet.hidden;
+    sheet.hidden = !open;
+    moreBtn.setAttribute('aria-expanded', open);
+    if (open) sheet.classList.add('open'); else sheet.classList.remove('open');
+  };
+  sheet.querySelectorAll('a').forEach(a => a.onclick = () => { sheet.hidden = true; });
   const lo = $('#logout');
   if (lo) lo.onclick = logout;
+  const lo2 = $('#logout-more');
+  if (lo2) lo2.onclick = logout;
   const main = $('#main');
   if (path === '/app') return viewDashboard(main, u, d);
   if (path === '/app/planner') return viewPlanner(main, d);
@@ -545,12 +801,27 @@ function viewDashboard(main, u, d) {
   }).join('');
   const nextExam = d.exams.slice().sort((a, b) => a.date < b.date ? -1 : 1)[0];
   const daysLeft = nextExam ? Math.max(0, Math.ceil((new Date(nextExam.date) - Date.now()) / 864e5)) : null;
+  ensureData(d);
+  const la = d.lastActivity;
+  const dueCount = dueItems(d, null, null).length;
   main.innerHTML = `
     ${head('Hey, ' + esc(u.name.split(' ')[0]) + ' 👋', 'Here is your revision at a glance. Keep the streak alive.')}
     <p class="small" id="sync-indicator">${esc(syncStatusLabel())}</p>
-    <div class="stats">
-      <div class="card stat"><div class="num">🔥 ${d.streak}</div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ❄️ ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
-      <div class="card stat"><div class="num">⭐ ${d.xp}</div><div class="lbl">Total XP</div></div>
+    <div class="card continue-card">
+      <h2>${la ? 'Continue where you left off' : 'Ready when you are'}</h2>
+      <p>${la ? esc(la.label) : 'Pick a subject and start your first lesson, deck or quiz — everything is free.'}
+        ${dueCount ? '<span class="badge red badge-pop" id="due-badge">' + dueCount + ' wrong answer' + (dueCount > 1 ? 's' : '') + ' due</span>' : ''}
+        ${d.streakInfo && d.streakInfo.freezes ? '<span class="badge badge-pop">❄️ ' + d.streakInfo.freezes + ' streak freeze' + (d.streakInfo.freezes > 1 ? 's' : '') + ' banked</span>' : ''}</p>
+      <p class="btn-row">
+        <a class="btn btn-grad btn-lg" href="${la ? esc(la.path) : '/app/learn'}" data-link>${la ? '▶ Continue studying' : '▶ Start studying'}</a>
+        <a class="btn btn-ghost btn-sm" href="/app/quizzes" data-link>Practise</a>
+        <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Lessons</a>
+        <a class="btn btn-ghost btn-sm" href="/app/flashcards" data-link>Flashcards</a>
+      </p>
+    </div>
+    <div class="stats mt">
+      <div class="card stat"><div class="num">🔥 <span data-count-key="streak">0</span></div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ❄️ ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
+      <div class="card stat"><div class="num">⭐ <span data-count-key="xp">0</span></div><div class="lbl">Total XP</div></div>
       <div class="card stat"><div class="num">🃏 ${d.decks.reduce((n, x) => n + x.cards.length, 0)}</div><div class="lbl">Flashcards</div></div>
       <div class="card stat"><div class="num">${nextExam ? '📅 ' + daysLeft : '📅 —'}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'No exam set'}</div></div>
     </div>
@@ -559,21 +830,23 @@ function viewDashboard(main, u, d) {
         <svg viewBox="0 0 390 160" width="100%" role="img" aria-label="XP earned each day this week">${bars}</svg>
         <p class="small">Earn XP from flashcards, lessons and quizzes.</p></div>
       <div class="card"><h2>Readiness by unit</h2><div id="readiness">${loadingHTML('your readiness')}</div>
-        <p class="btn-row"><a class="btn btn-green btn-sm" href="/app/quizzes" data-link>Practise now</a>
+        <p class="btn-row"><a class="btn btn-ghost btn-sm" href="/app/quizzes" data-link>Practise now</a>
         <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Open lessons</a></p></div>
       <div class="card"><h2>Your decks</h2>
         ${d.decks.length ? d.decks.map(x => `<div class="row"><span>${esc(x.title)}</span><span class="badge">${x.cards.length} cards</span></div>`).join('')
           : '<p>No decks yet.</p>'}
-        <p class="btn-row"><a class="btn btn-green btn-sm" href="/app/flashcards" data-link>Study flashcards</a></p></div>
+        <p class="btn-row"><a class="btn btn-ghost btn-sm" href="/app/flashcards" data-link>Study flashcards</a></p></div>
       <div class="card"><h2>Exam plan</h2>
         ${d.exams.length ? d.exams.map(x => `<div class="row"><span><strong style="color:var(--heading)">${esc(x.subject)}</strong>
           <br><span class="small">${esc(x.level)} · ${esc(x.date)}</span></span><span class="badge">${x.plan.length} sessions</span></div>`).join('')
           : '<p>No exams yet. Add one and we will build your plan around the date.</p>'}
-        <p class="btn-row"><a class="btn btn-green btn-sm" href="/app/planner" data-link>Open Exam Ready</a></p></div>
+        <p class="btn-row"><a class="btn btn-ghost btn-sm" href="/app/planner" data-link>Open Exam Ready</a></p></div>
     </div>
     <p class="mt btn-row"><a class="btn btn-ghost btn-sm" href="/app/account" data-link>👤 My account</a>
     <button class="btn btn-ghost btn-sm" id="logout2">Log out</button> ${themeBtn()}</p>`;
   $('#logout2').onclick = logout;
+  animateCount(main.querySelector('[data-count-key="streak"]'), d.streak);
+  animateCount(main.querySelector('[data-count-key="xp"]'), d.xp);
   /* streak repair + readiness (real data, honest empty state) */
   ensureData(d);
   if (d.streakInfo.repairFor === todayStr(-1) && d.streakInfo.prevStreak > 1) {
@@ -608,7 +881,7 @@ function viewDashboard(main, u, d) {
         ${ms && ms.due ? ' · <a href="/app/flashcards" data-link>' + ms.due + ' wrong answers due</a>' : ''}</p>` +
         scored.slice(0, 6).map(r => `<div class="row"><span><strong style="color:var(--heading)">${esc(r.title)}</strong><br>
           <span class="small">${r.subDone}/${r.subTotal} topics read${r.attempts ? ' · ' + r.attempts + ' answers' : ''}</span></span>
-          <span class="badge ${r.pct < 40 ? 'red' : r.pct < 70 ? 'amber' : ''}">${r.pct}%</span></div>
+          <span class="badge badge-pop ${r.pct < 40 ? 'red' : r.pct < 70 ? 'amber' : ''}">${r.pct}%</span></div>
           <div class="bar"><i style="width:${r.pct}%"></i></div>`).join('');
     });
   }).catch(() => { const el = $('#readiness'); if (el) el.innerHTML = errorHTML('readiness'); });
@@ -624,9 +897,18 @@ function viewPlanner(main, d) {
     <div class="card mt"><h2>Add an exam</h2>
       <form id="exam-form">
         <label for="e-date">Exam date</label>
-        <input id="e-date" type="date" required min="${today}">
+        <input id="e-date" type="date" required min="${today}" value="${(() => {
+          const w = (d.onboarding && d.onboarding.examWindow) || '';
+          const m = { 'January 2027': '2027-01-15', 'May/June 2027': '2027-05-15',
+                      'January 2028': '2028-01-15', 'May/June 2028': '2028-05-15' }[w];
+          return m && m > today ? m : '';
+        })()}">
         <label for="e-per">Sessions per week</label>
-        <select id="e-per"><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
+        <select id="e-per">${[2,3,4,5].map(n => {
+          const goal = d.onboarding && d.onboarding.dailyGoalMins;
+          const def = goal >= 60 ? 5 : goal >= 30 ? 4 : goal >= 20 ? 3 : goal ? 2 : 3;
+          return `<option ${n === def ? 'selected' : ''}>${n}</option>`;
+        }).join('')}</select>
         <p class="mt"><button class="btn btn-grad" type="submit">Build my plan</button></p>
       </form></div>
     <div id="exam-list" class="mt"></div>`;
@@ -740,7 +1022,9 @@ function viewFlashcards(main, d) {
     }).join('') : '<p>No decks yet — create one from your notes.</p>';
     main.querySelectorAll('[data-study]').forEach(b => b.onclick = () => {
       study = { deck: d.decks[Number(b.dataset.study)], idx: 0, flipped: false };
-      drawStudy(); $('#fc-zone').scrollIntoView({ behavior: 'smooth' });
+      trackActivity(d, 'deck', 'Flashcards — ' + study.deck.title, '/app/flashcards', {});
+      setPref(d, 'lastDeck', study.deck.title);
+      drawStudy(); $('#fc-zone').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
     });
     main.querySelectorAll('[data-del-deck]').forEach(b => b.onclick = () => {
       d.decks.splice(Number(b.dataset.delDeck), 1); saveData(d); drawDecks(); toast('Deck deleted.');
@@ -769,8 +1053,8 @@ function viewFlashcards(main, d) {
         <div class="q">${esc(study.flipped ? c.a : c.q)}</div>
         <div class="hint">${study.flipped ? 'Answer' : 'Tap card to flip'}</div>
       </div>
-      <div class="btn-row" style="justify-content:center">
-        <button class="btn btn-ghost" id="dont-know">✗ Don't know</button>
+      <div class="btn-row sticky-actions" style="justify-content:center">
+        <button class="btn btn-ghost" id="dont-know">✗ Still learning</button>
         <button class="btn btn-green" id="know">✓ Know it (+5 XP)</button>
       </div>`;
     const flip = () => { study.flipped = !study.flipped; drawStudy(); };
@@ -794,11 +1078,15 @@ function viewFlashcards(main, d) {
     $('#fc-subject').innerHTML = loadingHTML(course.subject + ' flashcards');
     loadCourseData(course).then(({ core }) => {
       const topics = [...new Set(core.flashcards.map(c => c.topic).filter(Boolean))];
+      ensureData(d);
+      let fcTopic = topics.includes(d.prefs.fcTopic) ? d.prefs.fcTopic : '';
       $('#fc-subject').innerHTML = `
         <p>${core.flashcards.length} flashcards for <strong style="color:var(--heading)">${esc(courseLabel(course))}</strong>.</p>
-        <label for="fc-topic">Topic</label>
-        <select id="fc-topic"><option value="">All topics</option>
-          ${topics.map(t => `<option>${esc(t)}</option>`).join('')}</select>
+        <label>Topic</label>
+        <div class="chips pill-glide" id="fc-topics">
+          <button type="button" class="chip ${!fcTopic ? 'active' : ''}" data-topic="">All topics</button>
+          ${topics.map(t => `<button type="button" class="chip ${t === fcTopic ? 'active' : ''}" data-topic="${esc(t)}">${esc(t)}</button>`).join('')}
+        </div>
         <p class="mt"><button class="btn btn-grad" id="fc-start">Start subject deck (30 cards)</button></p>
         ${(() => { const ms = memoryStrength(d, course); const due = dueItems(d, course, 'flashcard');
           return `<p class="small mt">${ms ? 'Memory Strength: <strong style="color:var(--heading)">' + ms.pct + '%</strong> across ' + ms.seen + ' cards seen. ' : ''}
@@ -815,8 +1103,13 @@ function viewFlashcards(main, d) {
                   idx: 0, flipped: false, course };
         drawStudy(); $('#fc-zone').scrollIntoView({ behavior: 'smooth' });
       };
+      $('#fc-topics').querySelectorAll('.chip').forEach(ch => ch.onclick = () => {
+        fcTopic = ch.dataset.topic;
+        $('#fc-topics').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === ch));
+        setPref(d, 'fcTopic', fcTopic);
+      });
       $('#fc-start').onclick = () => {
-        const topic = $('#fc-topic').value;
+        const topic = fcTopic;
         const pool = topic ? core.flashcards.filter(c => c.topic === topic) : core.flashcards;
         if (!pool.length) return toast('No flashcards for that topic yet.', 'error');
         study = {
@@ -824,7 +1117,8 @@ function viewFlashcards(main, d) {
                   cards: shuffle(pool).slice(0, 30).map(c => ({ q: c.front, a: c.back, topic: c.topic, known: null })) },
           idx: 0, flipped: false, course
         };
-        drawStudy(); $('#fc-zone').scrollIntoView({ behavior: 'smooth' });
+        trackActivity(d, 'deck', 'Flashcards — ' + study.deck.title, '/app/flashcards', { course: courseKey(course), topic });
+        drawStudy(); $('#fc-zone').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
       };
     }).catch(() => { $('#fc-subject').innerHTML = errorHTML('flashcards'); });
   });
@@ -834,7 +1128,7 @@ function viewFlashcards(main, d) {
     const notes = $('#d-notes').value;
     const title = $('#d-title').value.trim();
     const btn = e.target.querySelector('button[type="submit"]');
-    btn.disabled = true; btn.textContent = 'Generating…';
+    btnBusy(btn, 'Generating…');
     let cards = null, aiUsed = false;
     try {
       const r = await fetch('/api/tutor', {
@@ -849,10 +1143,9 @@ function viewFlashcards(main, d) {
       }
     } catch (err) { /* fall through to local rules */ }
     if (!cards) cards = cardsFromNotes(notes);
-    btn.disabled = false; btn.textContent = 'Generate deck';
-    if (!cards.length) return toast('Add a few lines of notes first — one fact per line works best.', 'error');
+    if (!cards.length) { btnReset(btn); return toast('Add a few lines of notes first — one fact per line works best.', 'error'); }
     d.decks.unshift({ id: 'd' + Date.now(), title, cards });
-    saveData(d); drawDecks();
+    saveData(d); drawDecks(); btnDone(btn, 'Deck saved');
     toast('Deck created with ' + cards.length + ' cards' + (aiUsed ? ' by AI' : '') + '. 🃏', 'success');
     e.target.reset();
   };
@@ -919,8 +1212,11 @@ function viewLearn(main, d) {
         });
         zone.querySelectorAll('[data-open]').forEach(b => b.onclick = () => {
           const [ti, si] = b.dataset.open.split(':').map(Number);
+          trackActivity(d, 'lesson', 'Lesson — ' + core.topics[ti].subtopics[si].title +
+            ' (' + courseLabel(course) + ')', '/app/learn', { course: courseKey(course), topic: core.topics[ti].title });
+          setPref(d, 'learnTopic', core.topics[ti].title);
           drawReader(core.topics[ti], core.topics[ti].subtopics[si]);
-          zone.scrollIntoView({ behavior: 'smooth' });
+          zone.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
         });
       }
       function section(title, items) {
@@ -1022,7 +1318,7 @@ function viewTutor(main, d) {
       <div class="chat" id="chat">
         <div class="msg bot"><strong>ReviseAI Tutor:</strong> Hey! Pick your subject above, ask me a question from it, or switch to marking and paste an answer.</div>
       </div>
-      <div class="chips mt">
+      <div class="chips pill-glide mt">
         <button class="chip active" id="mode-ask">Ask a question</button>
         <button class="chip" id="mode-mark">Get marked</button>
       </div>
@@ -1032,7 +1328,8 @@ function viewTutor(main, d) {
         <p class="mt"><button class="btn btn-grad" type="submit">Send</button></p>
       </form>
     </div>`;
-  let mode = 'ask', course = null;
+  ensureData(d);
+  let mode = d.prefs.tutorMode === 'mark' ? 'mark' : 'ask', course = null;
   mountCoursePicker($('#tutor-picker'), d, c => { course = c; });
   const setMode = m => {
     mode = m;
@@ -1041,8 +1338,9 @@ function viewTutor(main, d) {
     $('#t-label').textContent = m === 'ask' ? 'Your question' : 'Paste your answer to be marked';
     $('#t-input').placeholder = m === 'ask' ? 'e.g. Explain quadratic equations simply' : 'Paste your paragraph or essay answer here…';
   };
-  $('#mode-ask').onclick = () => setMode('ask');
-  $('#mode-mark').onclick = () => setMode('mark');
+  $('#mode-ask').onclick = () => { setMode('ask'); setPref(d, 'tutorMode', 'ask'); };
+  $('#mode-mark').onclick = () => { setMode('mark'); setPref(d, 'tutorMode', 'mark'); };
+  setMode(mode);
   function bubble(text, me) {
     const div = document.createElement('div');
     div.className = 'msg ' + (me ? 'me' : 'bot');
@@ -1122,13 +1420,24 @@ function viewQuizzes(main, d) {
       } catch (e) {}
       loadCourseData(course).then(({ core }) => {
         const el = $('#quiz-topics'); if (!el) return;
+        ensureData(d);
         const topics = [...new Set(core.questions.map(q => q.topic).filter(Boolean))];
-        el.innerHTML = `<label for="quiz-topic">Topic (questions by topic)</label>
-          <select id="quiz-topic"><option value="">All topics</option>
-          ${topics.map(t => `<option ${t === practiseTopic ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+        let chosen = topics.includes(practiseTopic) ? practiseTopic
+          : (topics.includes(d.prefs.quizTopic) ? d.prefs.quizTopic : '');
+        el.dataset.topic = chosen;
+        el.innerHTML = `<label>Topic (questions by topic)</label>
+          <div class="chips pill-glide" style="justify-content:center">
+            <button type="button" class="chip ${!chosen ? 'active' : ''}" data-qtopic="">All topics</button>
+            ${topics.map(t => `<button type="button" class="chip ${t === chosen ? 'active' : ''}" data-qtopic="${esc(t)}">${esc(t)}</button>`).join('')}
+          </div>
           ${practiseTopic && !topics.includes(practiseTopic)
             ? '<p class="small mt">Practising: <strong style="color:var(--heading)">' + esc(practiseTopic) + '</strong></p>' : ''}`;
         if (practiseTopic && !topics.includes(practiseTopic)) el.dataset.keyword = practiseTopic;
+        el.querySelectorAll('[data-qtopic]').forEach(ch => ch.onclick = () => {
+          el.dataset.topic = ch.dataset.qtopic;
+          el.querySelectorAll('[data-qtopic]').forEach(x => x.classList.toggle('active', x === ch));
+          setPref(d, 'quizTopic', ch.dataset.qtopic);
+        });
       }).catch(() => {});
       const startWith = wrongOnly => {
         zone.innerHTML = loadingHTML('questions');
@@ -1138,8 +1447,7 @@ function viewQuizzes(main, d) {
             const stems = new Set(dueItems(d, course, 'question').map(o => o.text));
             pool = pool.filter(q => stems.has(q.stem.slice(0, 300)));
           } else {
-            const sel = $('#quiz-topic');
-            const topic = sel ? sel.value : '';
+            const topic = ($('#quiz-topics') || {}).dataset ? ($('#quiz-topics').dataset.topic || '') : '';
             const keyword = ($('#quiz-topics') || {}).dataset ? $('#quiz-topics').dataset.keyword : '';
             if (topic) pool = pool.filter(q => q.topic === topic);
             else if (keyword) {
@@ -1153,6 +1461,8 @@ function viewQuizzes(main, d) {
           const rank = q => /recall|short|define|state|name|multiple|mcq/i.test(q.type || '') ? 0 : 1;
           pool = shuffle(pool).sort((a, b) => rank(a) - rank(b));
           state = { questions: pool.slice(0, 10), idx: 0, score: 0, revealed: false, marked: false };
+          trackActivity(d, 'quiz', 'Quiz — ' + courseLabel(course) +
+            (pool[0] && pool[0].topic ? ' · ' + pool[0].topic : ''), '/app/quizzes', { course: courseKey(course) });
           draw();
         }).catch(() => { zone.innerHTML = errorHTML('questions'); });
       };
@@ -1182,12 +1492,12 @@ function viewQuizzes(main, d) {
       ${state.revealed ? `
         ${q.markingPoints.length ? `<h3 class="mt">Marking points</h3><ul>${q.markingPoints.map(m => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
         ${q.modelAnswer ? `<h3 class="mt">Model answer</h3><p>${esc(q.modelAnswer)}</p>` : ''}
-        ${state.marked ? `<p class="btn-row mt"><button class="btn btn-grad" id="next-q">
+        ${state.marked ? `<p class="btn-row mt sticky-actions"><button class="btn btn-grad" id="next-q">
             ${state.idx === state.questions.length - 1 ? 'See result' : 'Next question'}</button></p>`
-          : `<p class="btn-row mt"><button class="btn btn-ghost" id="missed">✗ Missed it</button>
+          : `<p class="btn-row mt sticky-actions"><button class="btn btn-ghost" id="missed">✗ Missed it</button>
             <button class="btn btn-green" id="got-it">✓ Got it (+10 XP)</button></p>`}`
       : `<p class="small">Say or write your answer first — then check it against the marking points.</p>
-         <p class="btn-row mt"><button class="btn btn-grad" id="reveal">Reveal marking points</button></p>`}
+         <p class="btn-row mt sticky-actions"><button class="btn btn-grad" id="reveal">Reveal marking points</button></p>`}
     </div>`;
     const reveal = $('#reveal');
     if (reveal) reveal.onclick = () => { state.revealed = true; draw(); };
@@ -1281,6 +1591,8 @@ function ensureData(d) {
   if (typeof d.xp !== 'number') d.xp = 0;
   if (typeof d.streak !== 'number') d.streak = 0;
   if (!('onboarding' in d)) d.onboarding = null;
+  if (!('lastActivity' in d)) d.lastActivity = null;
+  d.prefs = d.prefs || {};
   return d;
 }
 const itemId = s => { let h = 5381; s = String(s); for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
@@ -1428,6 +1740,7 @@ function viewCoursework(main, d) {
       const units = internal.length ? internal : (core.units || []);
       if (!units.length) { zone.innerHTML = errorHTML('units for this subject'); return; }
       let selected = units[0];
+      let openAim = 0, trackedUnit = null;
       function critUnit(u) {
         if (!criteriaUnits) return null;
         return criteriaUnits.find(cu => String(cu.number) === String(u.number)) ||
@@ -1447,7 +1760,10 @@ function viewCoursework(main, d) {
               <ul>${selected.learningAims.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
           </div>
           <div class="card mt"><h2>Criteria checklist</h2>
-          ${cu ? cu.aims.map(a => `<h3 class="mt">${esc(a.title)}</h3>` + a.criteria.map(c => {
+          ${cu ? cu.aims.map((a, ai) => `<div class="accordion ${ai === openAim ? 'open' : ''}">
+            <button type="button" class="accordion-head" data-aim="${ai}" aria-expanded="${ai === openAim}">${esc(a.title)}
+              <span class="accordion-chev" aria-hidden="true">▾</span></button>
+            <div class="accordion-body"><div class="accordion-inner">` + a.criteria.map(c => {
               const ticked = !!d.criteriaTicks[tickKey(selected, c.code)];
               return `<div class="row"><span>
                 <input type="checkbox" data-tick="${esc(c.code)}" ${ticked ? 'checked' : ''} style="width:auto;margin-right:9px">
@@ -1457,7 +1773,7 @@ function viewCoursework(main, d) {
                 ${c.examiner ? `<br><span class="small">Examiner notes: ${esc(c.examiner)}</span>` : ''}
                 ${c.failures ? `<br><span class="small">Common failures: ${esc(Array.isArray(c.failures) ? c.failures.join('; ') : c.failures)}</span>` : ''}
                 </span></div>`;
-            }).join('')).join('') +
+            }).join('') + '</div></div></div>').join('') +
             `<p class="small mt">${flatCriteria(cu).filter(c => d.criteriaTicks[tickKey(selected, c.code)]).length}
               of ${flatCriteria(cu).length} criteria ticked for this unit.</p>`
           : `<p>Detailed P/M/D criteria for this subject are being researched and checked right now.
@@ -1474,11 +1790,27 @@ function viewCoursework(main, d) {
               and the writing stays yours. Always follow your college's rules on AI help with coursework.</p>
             <label for="cw-draft">Your draft</label>
             <textarea id="cw-draft" placeholder="Paste your assignment draft for Unit ${esc(selected.number)} here…"></textarea>
-            <p class="mt"><button class="btn btn-grad" id="cw-check">Check against criteria</button></p>
+            <p class="mt sticky-actions"><button class="btn btn-grad" id="cw-check">Check my draft</button></p>
             <div id="cw-result" class="mt"></div>
           </div>`;
+        zone.querySelectorAll('.accordion-head').forEach(h => h.onclick = () => {
+          const acc = h.closest('.accordion');
+          const willOpen = !acc.classList.contains('open');
+          zone.querySelectorAll('.accordion.open').forEach(x => {
+            x.classList.remove('open');
+            x.querySelector('.accordion-head').setAttribute('aria-expanded', 'false');
+          });
+          openAim = willOpen ? Number(h.dataset.aim) : -1;
+          if (willOpen) { acc.classList.add('open'); h.setAttribute('aria-expanded', 'true'); }
+        });
+        if (trackedUnit !== String(selected.number)) {
+          trackedUnit = String(selected.number);
+          trackActivity(d, 'coursework', 'Coursework — Unit ' + selected.number + ': ' + selected.title +
+            ' (' + courseLabel(course) + ')', '/app/coursework', { course: courseKey(course), unit: selected.number });
+        }
         $('#cw-unit').onchange = e => {
           selected = units.find(u => String(u.number) === e.target.value) || units[0];
+          openAim = 0;
           draw();
         };
         zone.querySelectorAll('[data-tick]').forEach(cb => cb.onchange = () => {
@@ -1490,7 +1822,8 @@ function viewCoursework(main, d) {
           const draft = $('#cw-draft').value.trim();
           const result = $('#cw-result');
           if (draft.length < 80) return toast('Paste a fuller draft first — at least a few paragraphs.', 'error');
-          result.innerHTML = loadingHTML('your draft check');
+          const checkBtn = $('#cw-check'); btnBusy(checkBtn, 'Checking…');
+          result.innerHTML = skeletonHTML(4);
           const critList = cu ? flatCriteria(cu).map(c => c.code + ' (' + c.aim + '): ' + c.text).join('\n')
             : Object.entries(gd).map(([g, t]) => g + ': ' + (typeof t === 'string' ? t : '')).join('\n');
           const prompt = 'COURSEWORK CRITERIA CHECK. You are an examiner giving feedback only. ' +
@@ -1523,7 +1856,8 @@ function viewCoursework(main, d) {
             reply = 'Local draft check (AI examiner switches on with the tutor API key — this is keyword coverage, not real marking):\n\n' +
               lines.join('\n') + '\n\nTick each criterion above only when you can point to the evidence in your draft.';
           }
-          result.innerHTML = `<div class="card"><h3>Feedback</h3><p style="white-space:pre-wrap">${esc(reply)}</p></div>`;
+          result.innerHTML = `<div class="card fade-in"><h3>Feedback</h3><p style="white-space:pre-wrap">${esc(reply)}</p></div>`;
+          btnDone(checkBtn, 'Checked');
           addXP(d, 5); saveData(d);
         };
       }
@@ -1841,7 +2175,9 @@ function viewOnboarding(d, redo) {
       return `<div class="field"><label for="ob-age">Your age</label>
         <input id="ob-age" type="number" inputmode="numeric" min="5" max="99"
           placeholder="e.g. 16" value="${esc(ans.age)}"></div>
-        ${under ? '<p class="auth-notice" role="alert">Sorry — ReviseAI is only for students aged 13 and over, so we can\'t set up an account for you yet.</p>' : ''}`;
+        ${under ? '<p class="auth-notice" role="alert">Sorry — ReviseAI is only for students aged 13 and over, so we can\'t set up an account for you yet.</p>'
+          : (ans.age !== '' && Number.isInteger(a) && a >= 13 ? '<p class="field-msg ok">✓ Thanks — you\'re in the right place.</p>'
+            : (ans.age !== '' ? '<p class="field-msg bad">Enter your age as a number, e.g. 16.</p>' : ''))}`;
     }
     if (key === 'board' || key === 'subjects') {
       if (catalogError) return '<p class="auth-notice" role="alert">Could not load the subject list. Check your connection and refresh.</p>';
@@ -1968,7 +2304,7 @@ function viewAccount(main, u, d) {
           You stay signed in on this device until you log out.</p>
           <p class="mt"><button class="btn btn-green" type="submit">Save name</button></p>
         </form>
-        <div class="row"><span>Course</span><span class="badge" id="a-course">${d.course ? 'Loading…' : 'Not chosen yet'}</span></div>
+        <div class="row"><span>Course</span><span class="badge" id="a-course">${d.course ? '…' : 'Not chosen yet'}</span></div>
         <div class="row"><span>XP / streak</span><span class="badge">⭐ ${d.xp} · 🔥 ${d.streak}</span></div>
         ${memberSince ? `<div class="row"><span>Member since</span><span class="badge">${esc(new Date(memberSince).toLocaleDateString())}</span></div>` : ''}
       </div>

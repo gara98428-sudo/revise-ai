@@ -253,3 +253,102 @@ tr.me td{color:var(--heading);font-weight:800}
 .auth-notice p{margin:0 0 8px}
 .btn[disabled]{opacity:.45;cursor:not-allowed;box-shadow:none}
 .ob-subject{cursor:pointer}
+
+/* ---------- UI/UX Tier 1 ---------- */
+.free-upfront{font-weight:800;color:var(--primary);margin:0}
+.free-upfront.center{text-align:center}
+/* skeleton handoff */
+.skeleton{display:flex;flex-direction:column;gap:12px;padding:6px 0}
+.sk{border-radius:10px;background:linear-gradient(100deg,var(--muted) 40%,var(--card2) 50%,var(--muted) 60%);
+  background-size:200% 100%;animation:sk-shimmer 1.3s ease-in-out infinite}
+.sk-title{height:22px;width:45%}
+.sk-row{height:16px;width:100%}
+.sk-row:nth-child(3){width:82%}.sk-row:nth-child(4){width:64%}
+@keyframes sk-shimmer{from{background-position:180% 0}to{background-position:-20% 0}}
+.fade-in{animation:fade-in .3s ease}
+@keyframes fade-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+/* button progress + tick draw */
+.spinner{display:inline-block;width:16px;height:16px;border-radius:50%;flex:0 0 auto;
+  border:2.5px solid currentColor;border-top-color:transparent;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.tick-draw{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:3;
+  stroke-linecap:round;stroke-linejoin:round}
+.tick-draw path{stroke-dasharray:24;stroke-dashoffset:24;animation:tick-draw .45s ease forwards}
+@keyframes tick-draw{to{stroke-dashoffset:0}}
+/* inline validation */
+.field-msg{margin:0;font-size:13px;font-weight:600;min-height:0}
+.field-msg:empty{display:none}
+.field-msg.bad{color:var(--red)}
+.field-msg.ok{color:var(--primary)}
+input.invalid{border-color:var(--red)}
+input.valid{border-color:var(--primary)}
+.pw-meter{height:6px;border-radius:999px;background:var(--muted);overflow:hidden}
+.pw-meter i{display:block;height:100%;width:0;border-radius:999px;transition:width .25s ease}
+.pw-meter i.weak{background:var(--red)}
+.pw-meter i.okay{background:var(--secondary)}
+.pw-meter i.strong{background:var(--primary)}
+/* app top search */
+.app-main-wrap{min-width:0;display:flex;flex-direction:column}
+.app-top{display:flex;align-items:center;gap:10px;padding:14px 20px 0;max-width:980px;width:100%;margin:0 auto}
+.app-top-logo{display:inline-flex}
+@media(min-width:900px){.app-top-logo{display:none}.app-top{padding:22px 40px 0}}
+.search-wrap{position:relative;margin-left:auto;display:flex;align-items:center;gap:6px}
+.search-wrap input{width:0;opacity:0;padding:0;border-width:0;pointer-events:none;
+  transition:width .28s ease,opacity .2s ease,padding .28s ease}
+.search-wrap.open input{width:min(300px,62vw);opacity:1;padding:8px 12px;border-width:1px;pointer-events:auto}
+.search-results{position:absolute;top:calc(100% + 8px);right:0;width:min(360px,88vw);z-index:60;
+  display:flex;flex-direction:column;gap:4px}
+.search-results:not(:empty){background:var(--card);border:1px solid var(--border);
+  border-radius:16px;padding:8px;box-shadow:0 18px 44px var(--shadow)}
+.search-hit{display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left;
+  background:none;border:0;border-radius:10px;padding:9px 11px;color:var(--heading);font:inherit}
+.search-hit span{font-size:13px;color:var(--muted-fg)}
+.search-hit:hover,.search-hit:focus{background:var(--muted)}
+.search-none{margin:4px 8px}
+/* slim bottom nav + More sheet */
+.bottom-nav .more-btn{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;
+  font-size:11px;font-weight:700;padding:7px 8px;background:none;border:0;color:var(--body);font-family:inherit}
+.bottom-nav a{flex:1;align-items:center}
+.bottom-nav .more-btn.active{color:var(--primary)}
+.more-sheet{position:fixed;left:10px;right:10px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:55;
+  background:var(--card);border:1px solid var(--border);border-radius:20px;padding:10px;
+  box-shadow:0 22px 50px var(--shadow);display:flex;flex-direction:column;gap:2px}
+.more-sheet[hidden]{display:none}
+.more-sheet.open{animation:sheet-up .24s cubic-bezier(.34,1.4,.64,1)}
+@keyframes sheet-up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.more-sheet a,.more-sheet .more-logout{display:flex;align-items:center;gap:11px;padding:12px 14px;
+  border-radius:12px;font-weight:700;color:var(--body);background:none;border:0;font:inherit;text-align:left}
+.more-sheet a.active{background:var(--muted);color:var(--primary)}
+@media(min-width:900px){.more-sheet{display:none}}
+/* continue card + badge pop */
+.continue-card{border:2px solid color-mix(in srgb,var(--primary) 45%,transparent)}
+.badge-pop{animation:badge-pop .45s cubic-bezier(.34,1.8,.64,1)}
+@keyframes badge-pop{0%{transform:scale(.6)}60%{transform:scale(1.15)}100%{transform:scale(1)}}
+.bar i{transition:width .6s ease}
+/* sticky study actions (above bottom nav on mobile) */
+.sticky-actions{position:sticky;bottom:calc(84px + env(safe-area-inset-bottom));z-index:40;
+  background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(6px);
+  border:1px solid var(--border);border-radius:16px;padding:10px;
+  box-shadow:0 12px 30px var(--shadow);justify-content:center}
+@media(min-width:900px){.sticky-actions{bottom:18px}}
+/* pill glide chips + filter reflow */
+.chips.pill-glide .chip{transition:background .25s ease,color .25s ease,border-color .25s ease,transform .15s ease}
+.chips.pill-glide .chip:active{transform:scale(.96)}
+.chip{transition:background .25s ease,color .25s ease,border-color .25s ease}
+.row,.card{transition:opacity .2s ease}
+/* accordion glide */
+.accordion{border-bottom:1px solid var(--border)}
+.accordion-head{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;
+  background:none;border:0;padding:14px 2px;font:inherit;font-weight:800;font-size:17px;
+  color:var(--heading);text-align:left;cursor:pointer}
+.accordion-chev{transition:transform .25s ease;color:var(--muted-fg)}
+.accordion.open .accordion-chev{transform:rotate(180deg)}
+.accordion-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s ease}
+.accordion.open .accordion-body{grid-template-rows:1fr}
+.accordion-inner{overflow:hidden;min-height:0}
+/* reduced motion: everything instant */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;
+    transition-duration:.01ms!important;scroll-behavior:auto!important}
+  .mascot-zone img{animation:none}
+}
