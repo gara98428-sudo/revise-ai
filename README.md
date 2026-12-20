@@ -178,9 +178,10 @@ key and the AI key are secrets and live only in dashboards.
      (`https://<project-ref>.supabase.co`)
    - `SUPABASE_ANON_KEY` — the **anon / publishable** key from the
      same page (**not** service_role)
-   - `AI_API_KEY` — AI provider key (secret, dashboard only)
-   - `AI_MODEL` — optional, defaults to `gpt-6-luna`
-   - `AI_BASE_URL` — optional, defaults to `https://api.openai.com/v1`
+   - `AI_API_KEY` — AI provider key (secret, dashboard only).
+     Production uses the Groq free tier (added 2026-12-20):
+   - `AI_MODEL` — `openai/gpt-oss-120b` (code default `gpt-6-luna`)
+   - `AI_BASE_URL` — `https://api.groq.com/openai/v1`
      (any OpenAI-compatible provider works)
 6. **Redeploy** the Pages project (env vars apply on next deployment),
    then test: sign up → confirm email → log in → earn XP → log in on
