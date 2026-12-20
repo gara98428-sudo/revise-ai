@@ -236,4 +236,47 @@ await ok('tutor: provider error mapped, body not leaked', async () => {
   assert.ok(!(await r.text()).includes('SECRET-DETAIL'));
 });
 
+await ok('resendConfirmation: POST /auth/v1/resend type signup + redirect', async () => {
+  Backend._test.setConfig({ supabaseUrl: SB, supabaseAnonKey: 'anon-key', aiConfigured: false });
+  globalThis.fetch = (...a) => fetchImpl(...a); // tutor tests replaced global fetch
+  calls.length = 0;
+  fetchImpl = mockFetch(() => ({ body: {} }));
+  assert.equal(await Backend.resendConfirmation('b@school.com'), true);
+  assert.ok(calls[0].url.startsWith(SB + '/auth/v1/resend?redirect_to='));
+  assert.deepEqual(JSON.parse(calls[0].opts.body), { type: 'signup', email: 'b@school.com' });
+});
+await ok('signIn: error_code preserved for email_not_confirmed mapping', async () => {
+  fetchImpl = mockFetch(() => ({ status: 400,
+    body: { error_code: 'email_not_confirmed', msg: 'Email not confirmed' } }));
+  await assert.rejects(() => Backend.signIn('b@school.com', 'hunter22'),
+    e => e.code === 'email_not_confirmed' && e.status === 400);
+});
+await ok('init: expired session + network failure keeps session (no logout)', async () => {
+  Backend._test.setSession(null);
+  store.set('reviseai_supabase_session', JSON.stringify({
+    access_token: 'atOld', refresh_token: 'rtOld', expires_at: 1,
+    user: { id: 'u1', email: 'a@school.com', user_metadata: { name: 'Alex' } } }));
+  store.delete('reviseai_session');
+  fetchImpl = async url => {
+    if (String(url).includes('/api/config')) {
+      return { ok: true, status: 200, json: async () =>
+        ({ supabaseUrl: SB, supabaseAnonKey: 'anon-key', aiConfigured: false }) };
+    }
+    throw new Error('network down');
+  };
+  assert.equal(await Backend.init(), true);
+  assert.equal(Backend.user().email, 'a@school.com');
+  assert.equal(JSON.parse(store.get('reviseai_session')).email, 'a@school.com');
+  assert.equal(Backend.ensureMirror(), true);
+});
+await ok('init: refresh token definitively rejected (400) clears session', async () => {
+  Backend._test.setSession(null);
+  fetchImpl = mockFetch(url => String(url).includes('/api/config')
+    ? { body: { supabaseUrl: SB, supabaseAnonKey: 'anon-key', aiConfigured: false } }
+    : { status: 400, body: { error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' } });
+  assert.equal(await Backend.init(), false);
+  assert.equal(Backend.user(), null);
+  assert.equal(store.has('reviseai_session'), false);
+});
+
 console.log('\n' + passed + ' tests passed');

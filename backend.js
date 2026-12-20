@@ -61,7 +61,9 @@
   async function readJson(r) { try { return await r.json(); } catch (e) { return null; } }
   function apiError(status, body, fallback) {
     const msg = (body && (body.msg || body.message || body.error_description || body.error)) || fallback;
-    const err = new Error(msg); err.status = status; err.body = body; return err;
+    const err = new Error(msg); err.status = status; err.body = body;
+    err.code = (body && (body.error_code || body.code)) || null;
+    return err;
   }
 
   /* ---- config + session boot ---- */
@@ -114,24 +116,49 @@
     };
   }
 
+  /* Returns true (refreshed), false (refresh token definitively rejected:
+     session cleared) or 'transient' (network/server failure: session kept,
+     so a flaky connection can never log the student out). */
   async function refreshSession() {
     if (!enabled() || !session || !session.refresh_token) return false;
-    const r = await fetchFn()(config.supabaseUrl + '/auth/v1/token?grant_type=refresh_token', {
-      method: 'POST', headers: authHeaders(),
-      body: JSON.stringify({ refresh_token: session.refresh_token })
-    });
+    let r;
+    try {
+      r = await fetchFn()(config.supabaseUrl + '/auth/v1/token?grant_type=refresh_token', {
+        method: 'POST', headers: authHeaders(),
+        body: JSON.stringify({ refresh_token: session.refresh_token })
+      });
+    } catch (e) { return 'transient'; }
     const j = await readJson(r);
-    if (!r.ok || !normaliseSession(j)) { saveSession(null); clearLocalSession(); return false; }
+    if (!r.ok || !normaliseSession(j)) {
+      if (r.status === 400 || r.status === 401) { saveSession(null); clearLocalSession(); return false; }
+      return 'transient';
+    }
     saveSession(normaliseSession(j));
     return true;
   }
 
+  let fetchUserTransient = false;
   async function fetchUser() {
-    const r = await fetchFn()(config.supabaseUrl + '/auth/v1/user', { headers: authHeaders() });
+    fetchUserTransient = false;
+    let r;
+    try {
+      r = await fetchFn()(config.supabaseUrl + '/auth/v1/user', { headers: authHeaders() });
+    } catch (e) { fetchUserTransient = true; return user(); }
     const j = await readJson(r);
-    if (!r.ok || !j || !j.id) return null;
+    if (!r.ok || !j || !j.id) {
+      if (r.status !== 401 && r.status !== 403) { fetchUserTransient = true; return user(); }
+      return null;
+    }
     session.user = j; saveSession(session);
     return j;
+  }
+  /* Re-mirror the Supabase user into app.js's local keys if they were
+     cleared (e.g. another tab / storage cleanup) while the real
+     session still exists. Returns true if a user is signed in. */
+  function ensureMirror() {
+    if (!user()) return false;
+    mirrorLocalUser();
+    return true;
   }
 
   /* Supabase email links (confirmation, recovery, magic link) return the
@@ -188,14 +215,21 @@
       if (demo && !(all[demo.email] && all[demo.email].supabase)) clearLocalSession();
       return false;
     }
+    mirrorLocalUser();
     try {
       const soon = Math.floor(Date.now() / 1000) + 60;
       if (!session.expires_at || session.expires_at < soon) {
-        if (!(await refreshSession())) return false;
+        if ((await refreshSession()) === false) return false;
+        /* 'transient': keep the session; sync will retry later. */
       }
       if (!(await fetchUser())) {
-        if (await refreshSession()) await fetchUser();
-        if (!user()) { saveSession(null); clearLocalSession(); return false; }
+        if (fetchUserTransient) return !!user();
+        const refreshed = await refreshSession();
+        if (refreshed === true) await fetchUser();
+        if (!user()) {
+          if (refreshed === 'transient') return false;
+          saveSession(null); clearLocalSession(); return false;
+        }
       }
       if (hooks.onLogin) await hooks.onLogin(user());
       return true;
@@ -243,6 +277,16 @@
     } catch (e) { /* local sign-out still happens */ }
     saveSession(null); clearLocalSession();
     lastSyncAt = null; setSync('idle', null);
+  }
+  async function resendConfirmation(email) {
+    const url = config.supabaseUrl + '/auth/v1/resend' +
+      (redirectTo() ? '?redirect_to=' + encodeURIComponent(redirectTo()) : '');
+    const r = await fetchFn()(url, {
+      method: 'POST', headers: authHeaders(),
+      body: JSON.stringify({ type: 'signup', email })
+    });
+    if (!r.ok) throw apiError(r.status, await readJson(r), 'Could not resend the confirmation email.');
+    return true;
   }
   async function recover(email) {
     const url = config.supabaseUrl + '/auth/v1/recover' +
@@ -371,7 +415,7 @@
   }
 
   const api = {
-    init, enabled, aiConfigured, user, signUp, signIn, signOut, recover,
+    init, enabled, aiConfigured, user, signUp, signIn, signOut, recover, resendConfirmation, ensureMirror,
     updatePassword, updateDisplayName, deleteSavedData,
     loadRemoteState, pushState, scheduleSync, leaderboard,
     syncStatus, onSync, authEvent,

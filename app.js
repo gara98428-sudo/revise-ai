@@ -76,34 +76,37 @@ function syncStatusLabel() {
 }
 const users = () => store.get('reviseai_users', {});
 const session = () => store.get('reviseai_session', null);
-const currentUser = () => { const s = session(); return s ? (users()[s.email] || null) : null; };
+function currentUser() {
+  const s = session();
+  let u = s ? (users()[s.email] || null) : null;
+  if (!u && backendOn() && Backend.user && Backend.user()) {
+    /* Real Supabase session exists but the local mirror was lost:
+       rebuild it instead of bouncing the student to /auth. */
+    if (Backend.ensureMirror) Backend.ensureMirror();
+    const s2 = session();
+    u = s2 ? (users()[s2.email] || null) : null;
+  }
+  return u;
+}
 
-function seedData(name) {
+/* Brand-new accounts start completely empty: no preset XP, streak,
+   activity, weak topics or starter deck. Everything on the dashboard
+   is earned by the student. */
+function emptyState() {
   return {
-    xp: 120, streak: 1, lastActive: new Date().toISOString().slice(0, 10),
-    activity: [20, 0, 35, 50, 15, 60, 40],
-    weakTopics: [
-      { topic: 'Quadratic equations', subject: 'Maths', score: 42 },
-      { topic: 'Cell biology', subject: 'Science', score: 55 },
-      { topic: 'Essay structure', subject: 'English', score: 61 }
-    ],
-    exams: [], quizScores: [], lessonsDone: [], subtopicsDone: [], course: null, friends: [],
+    xp: 0, streak: 0, lastActive: null,
+    activity: [0, 0, 0, 0, 0, 0, 0],
+    weakTopics: [],
+    exams: [], quizScores: [], lessonsDone: [], subtopicsDone: [],
+    course: null, courses: [], friends: [],
     outcomes: {}, criteriaTicks: {},
     streakInfo: { freezes: 0, lastStudy: null, prevStreak: 0, repairFor: null, freezeAwarded: [] },
-    decks: [{
-      id: 'seed1', title: 'Biology — Cells (starter deck)',
-      cards: [
-        { q: 'What does the mitochondria do?', a: 'Releases energy from glucose during respiration.', known: null },
-        { q: 'What is the function of ribosomes?', a: 'They make proteins (protein synthesis).', known: null },
-        { q: 'What controls what enters and leaves the cell?', a: 'The cell membrane.', known: null },
-        { q: 'Where is DNA stored in a cell?', a: 'In the nucleus.', known: null }
-      ]
-    }]
+    decks: [], onboarding: null
   };
 }
 function data() {
-  const u = currentUser(); if (!u) return ensureData(seedData());
-  return ensureData(store.get('reviseai_data_' + u.email, null) || seedData(u.name));
+  const u = currentUser(); if (!u) return ensureData(emptyState());
+  return ensureData(store.get('reviseai_data_' + u.email, null) || emptyState());
 }
 function saveData(d) {
   const u = currentUser(); if (!u) return;
@@ -111,13 +114,13 @@ function saveData(d) {
   if (backendOn()) Backend.scheduleSync(() => data(), u.name);
 }
 /* After Supabase login/boot: remote state wins if it exists, otherwise
-   upload whatever is in the local cache (seed or demo progress). */
+   upload whatever is in the local cache (empty new account or demo progress). */
 async function syncDown() {
   const u = currentUser(); if (!u || !backendOn()) return;
   try {
     const remote = await Backend.loadRemoteState();
     if (remote && remote.state && Object.keys(remote.state).length) {
-      const merged = Object.assign(seedData(u.name), remote.state);
+      const merged = Object.assign(emptyState(), remote.state);
       if (remote.profile) {
         if (typeof remote.profile.xp === 'number') merged.xp = remote.profile.xp;
         if (typeof remote.profile.streak === 'number') merged.streak = remote.profile.streak;
@@ -231,6 +234,10 @@ function render() {
   if (path === '/auth') return viewAuth();
   if (path === '/app' || path.startsWith('/app/')) {
     if (!currentUser()) return go('/auth?mode=login');
+    const d = data();
+    const redo = new URLSearchParams(location.search).get('redo') === '1';
+    if (path === '/app/onboarding') return viewOnboarding(d, redo);
+    if (needsOnboarding(d)) return viewOnboarding(d, false);
     return viewApp(path);
   }
   app.innerHTML = `<div class="wrap" style="padding:90px 24px;text-align:center">
@@ -309,7 +316,53 @@ function viewAuth() {
   const params = new URLSearchParams(location.search);
   let mode = params.get('mode') === 'signup' ? 'signup' : 'login'; // plain /auth = login, like the original
   let email = '';
+  let checkEmail = null;   // set after signup when email confirmation is on
+  let notice = null;       // { text, resendEmail } inline auth notice
+  async function resend(to, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+    try {
+      await Backend.resendConfirmation(to);
+      toast('Confirmation email sent to ' + to + '. Check your inbox and spam folder.', 'success');
+    } catch (e) {
+      toast('Could not resend just now — wait a minute and try again.', 'error');
+    }
+    if (btn) { btn.disabled = false; btn.textContent = 'Resend confirmation email'; }
+  }
+  function drawCheckEmail() {
+    app.innerHTML = `
+    <div class="auth-shell"><div class="wrap">
+      <div class="auth-top"><a class="back" href="/" data-link>${ICONS.arrowLeft} Back home</a>${themeBtn()}</div>
+    </div>
+      <main class="auth-main"><div class="auth-inner">
+        <div class="auth-head">
+          <img src="${ASSETS.logo}" alt="ReviseAI">
+          <h1>Check your email 📩</h1>
+          <p>We've sent a confirmation link to <strong>${esc(checkEmail)}</strong>.</p>
+        </div>
+        <div class="auth-form">
+          <p>Tap the link in that email to confirm your account — it will bring you
+          straight back here, signed in. Then we'll ask a few quick questions to
+          set up your subjects.</p>
+          <p class="small">No email after a few minutes? Check your spam/junk folder,
+          or resend it below. You can't log in until the account is confirmed.</p>
+          <button class="btn btn-green btn-lg btn-block" type="button" id="resend-confirm">Resend confirmation email</button>
+          <p class="switch"><button type="button" id="check-login">Already confirmed? Log in</button></p>
+          <p class="switch"><button type="button" id="check-different">Use a different email</button></p>
+        </div>
+      </div></main>
+    </div>`;
+    $('#resend-confirm').onclick = e => resend(checkEmail, e.target);
+    $('#check-login').onclick = () => {
+      email = checkEmail; checkEmail = null; mode = 'login';
+      history.replaceState({}, '', '/auth?mode=login'); draw();
+    };
+    $('#check-different').onclick = () => {
+      checkEmail = null; mode = 'signup';
+      history.replaceState({}, '', '/auth?mode=signup'); draw();
+    };
+  }
   function draw() {
+    if (checkEmail) return drawCheckEmail();
     const signup = mode === 'signup';
     app.innerHTML = `
     <div class="auth-shell"><div class="wrap">
@@ -328,13 +381,19 @@ function viewAuth() {
           <div class="field"><label for="f-pass">Password</label>
           <input id="f-pass" name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required minlength="6" placeholder="••••••••">
           ${signup ? '' : '<button type="button" class="forgot" id="forgot">Forgot password?</button>'}</div>
+          ${notice ? `<div class="auth-notice" role="alert"><p>${esc(notice.text)}</p>
+            ${notice.resendEmail ? '<button type="button" class="btn btn-ghost btn-sm" id="notice-resend">Resend confirmation email</button>' : ''}
+            </div>` : ''}
           <button class="btn btn-green btn-lg btn-block" type="submit">${signup ? 'Create my account' : 'Log in'}</button>
         </form>
         <p class="switch">${signup ? 'Already a member? ' : 'New here? '}
           <button type="button" id="switch">${signup ? 'Log in' : 'Sign up free'}</button></p>
       </div></main>
     </div>`;
+    const nr = $('#notice-resend');
+    if (nr) nr.onclick = e => resend(notice.resendEmail, e.target);
     $('#switch').onclick = () => {
+      notice = null;
       email = $('#f-email').value;
       mode = signup ? 'login' : 'signup';
       history.replaceState({}, '', '/auth?mode=' + mode);
@@ -366,13 +425,11 @@ function viewAuth() {
             const name = $('#f-name').value.trim();
             const res = await Backend.signUp(name, em, pass);
             if (res.needsConfirmation) {
-              mode = 'login';
-              history.replaceState({}, '', '/auth?mode=login');
+              checkEmail = em;
               draw();
-              toast('Check your email to confirm your account, then log in.', 'success');
               return;
             }
-            if (!store.get('reviseai_data_' + em, null)) store.set('reviseai_data_' + em, seedData(name));
+            if (!store.get('reviseai_data_' + em, null)) store.set('reviseai_data_' + em, emptyState());
             await syncDown();
             toast('Welcome to ReviseAI, ' + name.split(' ')[0] + '! 🎉', 'success');
             go('/app');
@@ -385,13 +442,22 @@ function viewAuth() {
           }
         } catch (err) {
           const msg = String(err && err.message || '');
-          toast(/invalid login credentials/i.test(msg)
-            ? 'Incorrect email or password. Try again or use Forgot password.'
-            : /already registered|already exists/i.test(msg)
-              ? 'An account with that email already exists. Log in instead.'
-              : /email not confirmed/i.test(msg)
-                ? 'Check your email to confirm your account, then log in.'
-                : (msg || 'Something went wrong. Please try again.'), 'error');
+          const code = String(err && err.code || '');
+          if (code === 'email_not_confirmed' || /email not confirmed/i.test(msg)) {
+            notice = {
+              text: 'Your account isn\'t confirmed yet. Tap the link in the email we sent to ' +
+                em + ' (check spam too), or resend it here.',
+              resendEmail: em
+            };
+          } else if (code === 'invalid_credentials' || /invalid login credentials/i.test(msg)) {
+            notice = { text: 'Incorrect email or password. Check both and try again, or use Forgot password.' };
+          } else if (code === 'user_already_exists' || /already registered|already exists/i.test(msg)) {
+            notice = { text: 'An account with that email already exists. Log in instead — or if you never confirmed it, resend the confirmation email.', resendEmail: em };
+          } else if (/password/i.test(msg) && /weak|short|least/i.test(msg)) {
+            notice = { text: 'That password is too weak. Use at least 6 characters, with a mix of letters and numbers.' };
+          } else {
+            notice = { text: msg || 'Something went wrong. Please try again.' };
+          }
           draw();
         }
         return;
@@ -403,7 +469,7 @@ function viewAuth() {
         if (all[em]) { toast('An account with that email already exists. Log in instead.', 'error'); draw(); return; }
         all[em] = { name, email: em, passHash: demoHash(em + ':' + pass), created: Date.now() };
         store.set('reviseai_users', all);
-        store.set('reviseai_data_' + em, seedData(name));
+        store.set('reviseai_data_' + em, emptyState());
         store.set('reviseai_session', { email: em });
         toast('Welcome to ReviseAI, ' + name.split(' ')[0] + '! 🎉', 'success');
         go('/app');
@@ -1148,46 +1214,44 @@ function viewQuizzes(main, d) {
 
 /* ---------------- friends / leaderboard ---------------- */
 function viewFriends(main, u, d) {
-  const demo = [
-    ['Maya K.', 1840], ['Jayden O.', 1625], ['Priya S.', 1490], ['Leo M.', 1210],
-    ['Sofia R.', 980], ['Noah T.', 760], ['Ava L.', 540]
-  ];
-  function draw() {
-    const rows = demo.concat(d.friends.map(f => [f, 300 + (f.length * 37) % 500]), [[u.name + ' (you)', d.xp]])
-      .sort((a, b) => b[1] - a[1]);
-    $('#board').innerHTML = `<table><thead><tr><th>#</th><th>Student</th><th>XP</th></tr></thead><tbody>
-      ${rows.map((r, i) => `<tr class="${r[0].includes('(you)') ? 'me' : ''}">
-        <td>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td><td>${esc(r[0])}</td><td>${r[1]}</td></tr>`).join('')}
+  /* Real students only: no preset/demo names or invented XP, ever.
+     Until other real accounts appear on the leaderboard, the board
+     honestly shows just you. */
+  function boardHTML(rows) {
+    return `<table><thead><tr><th>#</th><th>Student</th><th>XP</th></tr></thead><tbody>
+      ${rows.map((r, i) => `<tr class="${r[2] ? 'me' : ''}">
+        <td>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td><td>${esc(r[0])}${r[2] ? ' (you)' : ''}</td><td>${r[1]}</td></tr>`).join('')}
       </tbody></table>`;
   }
   main.innerHTML = `
     ${head('🏆 Friends & leaderboard', 'Friendly competition: climb the board with XP from flashcards, lessons and quizzes.')}
     <div class="grid2">
-      <div class="card"><h2>This week</h2><div id="board"></div>
-        <p class="small mt" id="board-note">Demo students for now — real rankings arrive with Supabase accounts.</p></div>
+      <div class="card"><h2>Leaderboard</h2><div id="board">${boardHTML([[u.name, d.xp, true]])}</div>
+        <p class="small mt" id="board-note">${backendOn()
+          ? 'Just you so far — as more students join ReviseAI and earn XP, they will appear here.'
+          : 'Demo mode on this device: only your own XP shows here.'}</p></div>
       <div class="card"><h2>Add a friend</h2>
         <form id="friend-form">
-          <label for="friend-name">Friend's name or code</label>
-          <input id="friend-name" required placeholder="e.g. Maya K.">
+          <label for="friend-name">Friend's name</label>
+          <input id="friend-name" required placeholder="Friend's name">
           <p class="mt"><button class="btn btn-green" type="submit">Add friend</button></p>
         </form>
         <h3 class="mt">Your friends</h3>
-        <div id="friend-list">${d.friends.length ? d.friends.map(f => `<div class="row"><span>${esc(f)}</span><span class="badge">Friend</span></div>`).join('') : '<p>No friends added yet.</p>'}</div>
+        <div id="friend-list">${d.friends.length ? d.friends.map(f => `<div class="row"><span>${esc(f)}</span><span class="badge">Friend</span></div>`).join('') : '<p>No friends added yet. Invite a friend to join ReviseAI and compete on XP.</p>'}</div>
       </div>
     </div>`;
-  draw();
   if (backendOn()) {
     Backend.leaderboard(20).then(rows => {
-      if (!rows || rows.length < 2 || !$('#board')) return;
+      if (!rows || !rows.length || !$('#board')) return;
       const me = Backend.user();
-      const real = rows.map(r => [r.display_name + (me && r.id === me.id ? ' (you)' : ''), r.xp]);
-      const extra = d.friends.map(f => [f, 300 + (f.length * 37) % 500]);
-      const all = real.concat(extra).sort((a, b) => b[1] - a[1]);
-      $('#board').innerHTML = `<table><thead><tr><th>#</th><th>Student</th><th>XP</th></tr></thead><tbody>
-        ${all.map((r, i) => `<tr class="${r[0].includes('(you)') ? 'me' : ''}">
-          <td>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td><td>${esc(r[0])}</td><td>${r[1]}</td></tr>`).join('')}
-        </tbody></table>`;
-      const note = $('#board-note'); if (note) note.textContent = 'Real students, ranked by XP.';
+      const real = rows.map(r => [r.display_name, r.xp, !!(me && r.id === me.id)]);
+      if (!real.some(r => r[2])) real.push([u.name, d.xp, true]);
+      real.sort((a, b) => b[1] - a[1]);
+      $('#board').innerHTML = boardHTML(real);
+      const note = $('#board-note');
+      if (note) note.textContent = real.length > 1
+        ? 'Real students, ranked by XP.'
+        : 'Just you so far — as more students join ReviseAI and earn XP, they will appear here.';
     }).catch(() => {});
   }
   $('#friend-form').onsubmit = e => {
@@ -1195,11 +1259,10 @@ function viewFriends(main, u, d) {
     const name = $('#friend-name').value.trim();
     if (!name) return;
     d.friends.push(name); saveData(d);
-    toast(name + ' added to your leaderboard. 🏆', 'success');
+    toast(name + ' added to your friends list. 🏆', 'success');
     viewFriends(main, u, d);
   };
 }
-
 
 /* ---------------- outcomes, spaced resurface, streaks (all free) ---------------- */
 const todayStr = (offsetDays) => new Date(Date.now() + (offsetDays || 0) * 864e5).toISOString().slice(0, 10);
@@ -1213,6 +1276,11 @@ function ensureData(d) {
   d.decks = d.decks || [];
   d.friends = d.friends || [];
   d.activity = d.activity && d.activity.length === 7 ? d.activity : [0, 0, 0, 0, 0, 0, 0];
+  d.courses = d.courses || [];
+  d.weakTopics = d.weakTopics || [];
+  if (typeof d.xp !== 'number') d.xp = 0;
+  if (typeof d.streak !== 'number') d.streak = 0;
+  if (!('onboarding' in d)) d.onboarding = null;
   return d;
 }
 const itemId = s => { let h = 5381; s = String(s); for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
@@ -1631,6 +1699,244 @@ function readinessRows(d, course, core) {
 }
 
 
+/* ---------------- onboarding questionnaire ----------------
+   Gizmo-style setup flow, adapted for UK GCSE / A-level / AS / BTEC.
+   No school/university question. Everything stays free. */
+function needsOnboarding(d) {
+  ensureData(d);
+  return !(d.onboarding && (d.onboarding.completed || d.onboarding.skipped));
+}
+function onboardingSummaryHTML(d) {
+  ensureData(d);
+  const o = d.onboarding;
+  if (!o || !o.completed) {
+    return '<p class="small">You haven\'t finished setting up yet. Tell us your level, ' +
+      'subjects and target grade so ReviseAI opens on the right course.</p>';
+  }
+  const rows = [
+    ['Age', o.age], ['Studying', o.purpose], ['Year', o.year],
+    ['Exam board', o.boardLabel || o.board], ['Target grade', o.targetGrade],
+    ['Daily goal', o.dailyGoalMins ? o.dailyGoalMins + ' minutes' : null],
+    ['Exams', o.examWindow],
+    ['Subjects', (o.subjectLabels || []).join(', ') || null]
+  ].filter(r => r[1]);
+  return rows.map(r => `<div class="row"><span>${esc(r[0])}</span><span class="badge">${esc(r[1])}</span></div>`).join('');
+}
+function viewOnboarding(d, redo) {
+  ensureData(d);
+  const u = currentUser();
+  const prev = (d.onboarding && d.onboarding.completed) ? d.onboarding : {};
+  const ans = {
+    age: prev.age || '', purpose: prev.purpose || '', year: prev.year || '',
+    board: prev.board || '', boardLabel: prev.boardLabel || '',
+    subjects: (prev.subjects || []).slice(), subjectLabels: (prev.subjectLabels || []).slice(),
+    targetGrade: prev.targetGrade || '', dailyGoalMins: prev.dailyGoalMins || '',
+    examWindow: prev.examWindow || '', hearAbout: prev.hearAbout || ''
+  };
+  const hasProgress = d.xp > 0 || d.decks.length || d.exams.length || d.quizScores.length ||
+    Object.keys(d.outcomes).length || d.subtopicsDone.length;
+  let catalog = null, catalogError = false;
+  loadCatalog().then(c => { catalog = c; draw(); })
+    .catch(() => { catalogError = true; draw(); });
+
+  const levelFor = () => ({ 'GCSEs': 'GCSE', 'A-levels': 'A-Level', 'AS level': 'A-Level',
+    'BTEC': 'BTEC', 'Other': 'GCSE' }[ans.purpose] || 'GCSE');
+  function steps() {
+    const s = ['age', 'purpose', 'year'];
+    if (ans.purpose && ans.purpose !== 'BTEC') s.push('board');
+    s.push('subjects', 'target', 'daily', 'exam', 'hear');
+    return s;
+  }
+  let stepIdx = 0;
+  const stepKey = () => steps()[Math.min(stepIdx, steps().length - 1)];
+
+  function valid(key) {
+    if (key === 'age') { const a = Number(ans.age); return Number.isInteger(a) && a >= 13 && a <= 99; }
+    if (key === 'purpose') return !!ans.purpose;
+    if (key === 'year') return !!ans.year;
+    if (key === 'board') return !!ans.board;
+    if (key === 'subjects') return ans.subjects.length >= 1;
+    if (key === 'target') return !!ans.targetGrade;
+    if (key === 'daily') return !!ans.dailyGoalMins;
+    if (key === 'exam') return !!ans.examWindow;
+    if (key === 'hear') return !!ans.hearAbout;
+    return false;
+  }
+  function optionsFor(key) {
+    if (key === 'purpose') return ['GCSEs', 'A-levels', 'BTEC', 'AS level', 'Other'];
+    if (key === 'year') {
+      if (ans.purpose === 'GCSEs' || ans.purpose === 'Other') return ['Year 9', 'Year 10', 'Year 11', 'Other'];
+      if (ans.purpose === 'BTEC') return ['Year 12', 'Year 13', 'Level 2', 'Other'];
+      return ['Year 12', 'Year 13', 'Other'];
+    }
+    if (key === 'target') {
+      if (ans.purpose === 'BTEC') return ['Distinction*', 'Distinction', 'Merit', 'Pass'];
+      if (ans.purpose === 'A-levels' || ans.purpose === 'AS level') return ['A*', 'A', 'B', 'C', 'Pass'];
+      return ['Grade 9', 'Grade 8', 'Grade 7', 'Grade 6', 'Grade 5', 'Pass'];
+    }
+    if (key === 'daily') return [10, 20, 30, 60].map(m => m + ' minutes');
+    if (key === 'exam') return ['January 2027', 'May/June 2027', 'January 2028', 'May/June 2028', 'Not sure yet'];
+    if (key === 'hear') return ['TikTok', 'Instagram', 'A friend', 'School/college', 'Google', 'Other'];
+    return [];
+  }
+  const TITLES = {
+    age: ['How old are you?', 'ReviseAI is for students aged 13 and over.'],
+    purpose: ['What brings you to ReviseAI?', 'We\'ll set up the right level for you.'],
+    year: ['What year are you in?', ''],
+    board: ['Which exam board?', 'Pick the board your school or college uses. You can change subjects later.'],
+    subjects: ['Which subjects are you studying?', 'Pick up to 6. Your first pick opens first — switch any time.'],
+    target: ['What grade are you aiming for?', 'Aim high — we\'ll build your revision around it.'],
+    daily: ['How much revision per day?', 'Little and often beats one big cram.'],
+    exam: ['When are your exams?', 'So your plan counts down to the real thing.'],
+    hear: ['How did you hear about us?', 'Last one — this helps us reach more students.']
+  };
+  function selectedValue(key) {
+    if (key === 'daily') return ans.dailyGoalMins ? ans.dailyGoalMins + ' minutes' : '';
+    return ans[{ purpose: 'purpose', year: 'year', target: 'targetGrade',
+      exam: 'examWindow', hear: 'hearAbout' }[key]] || '';
+  }
+  function setValue(key, val) {
+    if (key === 'purpose' && val !== ans.purpose) {
+      ans.purpose = val; ans.year = ''; ans.board = ''; ans.boardLabel = '';
+      ans.subjects = []; ans.subjectLabels = []; ans.targetGrade = '';
+      if (val === 'BTEC') { ans.board = 'pearson-btec'; ans.boardLabel = 'Pearson BTEC'; }
+    }
+    else if (key === 'year') ans.year = val;
+    else if (key === 'target') ans.targetGrade = val;
+    else if (key === 'daily') ans.dailyGoalMins = Number(val.split(' ')[0]);
+    else if (key === 'exam') ans.examWindow = val;
+    else if (key === 'hear') ans.hearAbout = val;
+  }
+  function skipSetup() {
+    d.onboarding = Object.assign({}, d.onboarding || {}, ans,
+      { completed: false, skipped: true, skippedAt: new Date().toISOString() });
+    saveData(d);
+    go('/app');
+  }
+  function finish() {
+    const first = ans.subjects[0];
+    const parts = first ? first.split('|') : null;
+    d.onboarding = {
+      completed: true, skipped: false,
+      age: Number(ans.age), purpose: ans.purpose, year: ans.year,
+      board: ans.board, boardLabel: ans.boardLabel,
+      subjects: ans.subjects, subjectLabels: ans.subjectLabels,
+      targetGrade: ans.targetGrade, dailyGoalMins: ans.dailyGoalMins,
+      examWindow: ans.examWindow || null, hearAbout: ans.hearAbout || null,
+      completedAt: new Date().toISOString()
+    };
+    d.courses = ans.subjects.map(k => {
+      const p = k.split('|'); return { level: p[0], board: p[1], slug: p[2] };
+    });
+    if (parts) d.course = { level: parts[0], board: parts[1], slug: parts[2] };
+    saveData(d);
+    toast('You\'re all set' + (u ? ', ' + u.name.split(' ')[0] : '') +
+      '! Your subjects are ready — everything is free. 🎉', 'success');
+    go('/app');
+  }
+  function bodyHTML(key) {
+    if (key === 'age') {
+      const a = Number(ans.age);
+      const under = ans.age !== '' && Number.isInteger(a) && a < 13;
+      return `<div class="field"><label for="ob-age">Your age</label>
+        <input id="ob-age" type="number" inputmode="numeric" min="5" max="99"
+          placeholder="e.g. 16" value="${esc(ans.age)}"></div>
+        ${under ? '<p class="auth-notice" role="alert">Sorry — ReviseAI is only for students aged 13 and over, so we can\'t set up an account for you yet.</p>' : ''}`;
+    }
+    if (key === 'board' || key === 'subjects') {
+      if (catalogError) return '<p class="auth-notice" role="alert">Could not load the subject list. Check your connection and refresh.</p>';
+      if (!catalog) return loadingHTML('subjects');
+      if (key === 'board') {
+        const boards = [...new Map(catalog.filter(c => c.level === levelFor())
+          .map(c => [c.board, c.boardLabel])).entries()];
+        return boards.map(([b, label]) =>
+          `<button type="button" class="option ob-opt ${ans.board === b ? 'right' : ''}"
+            data-board="${esc(b)}" data-board-label="${esc(label)}">${esc(label)}</button>`).join('');
+      }
+      const subjects = catalog.filter(c => c.level === levelFor() && c.board === ans.board)
+        .sort((a, b) => a.subject.localeCompare(b.subject));
+      if (!subjects.length) return '<p>No subjects found for that board — go back and pick another.</p>';
+      return `<p class="small">${ans.subjects.length} of 6 chosen</p><div class="chips">` +
+        subjects.map(c => {
+          const k = courseKey(c);
+          return `<button type="button" class="chip ob-subject ${ans.subjects.includes(k) ? 'active' : ''}"
+            data-course="${esc(k)}" data-label="${esc(c.subject)}">${esc(c.subject)}</button>`;
+        }).join('') + '</div>';
+    }
+    const sel = selectedValue(key);
+    return optionsFor(key).map(o =>
+      `<button type="button" class="option ob-opt ${sel === o ? 'right' : ''}" data-val="${esc(o)}">${esc(o)}</button>`).join('');
+  }
+  function draw() {
+    const all = steps();
+    stepIdx = Math.min(stepIdx, all.length - 1);
+    const key = stepKey();
+    const pct = Math.round(((stepIdx + 1) / all.length) * 100);
+    const last = stepIdx === all.length - 1;
+    const canSkipStep = key === 'exam' || key === 'hear';
+    app.innerHTML = `
+    <div class="auth-shell"><div class="wrap">
+      <div class="auth-top"><span class="back">${logo()}</span>${themeBtn()}</div>
+    </div>
+      <main class="auth-main"><div class="auth-inner">
+        <div class="bar" aria-label="Setup progress"><i style="width:${pct}%"></i></div>
+        <p class="small mt">Step ${stepIdx + 1} of ${all.length}</p>
+        <div class="auth-head">
+          <img src="${ASSETS.mascot}" alt="">
+          <h1>${esc(TITLES[key][0])}</h1>
+          ${TITLES[key][1] ? `<p>${esc(TITLES[key][1])}</p>` : ''}
+        </div>
+        <div class="auth-form">
+          <div id="ob-body">${bodyHTML(key)}</div>
+          <p class="btn-row mt">
+            ${stepIdx > 0 ? '<button type="button" class="btn btn-ghost" id="ob-back">Back</button>' : ''}
+            <button type="button" class="btn btn-green btn-lg" id="ob-next" ${valid(key) ? '' : 'disabled'}>
+              ${last ? 'Finish setup' : 'Continue'}</button>
+          </p>
+          ${canSkipStep ? '<p class="switch"><button type="button" id="ob-skip-step">Skip this question</button></p>' : ''}
+          ${redo
+            ? '<p class="switch"><button type="button" id="ob-cancel">Cancel — back to my account</button></p>'
+            : (hasProgress
+              ? '<p class="switch"><button type="button" id="ob-skip">Skip for now</button></p>' : '')}
+        </div>
+      </div></main>
+    </div>`;
+    const ageInput = $('#ob-age');
+    if (ageInput) {
+      ageInput.oninput = () => { ans.age = ageInput.value; draw(); const el = $('#ob-age'); el.focus(); el.setSelectionRange(el.value.length, el.value.length); };
+    }
+    app.querySelectorAll('.ob-opt').forEach(b => b.onclick = () => {
+      if (b.dataset.board) {
+        if (ans.board !== b.dataset.board) { ans.subjects = []; ans.subjectLabels = []; }
+        ans.board = b.dataset.board; ans.boardLabel = b.dataset.boardLabel;
+      } else setValue(key, b.dataset.val);
+      draw();
+    });
+    app.querySelectorAll('.ob-subject').forEach(b => b.onclick = () => {
+      const k = b.dataset.course, label = b.dataset.label;
+      const i = ans.subjects.indexOf(k);
+      if (i >= 0) { ans.subjects.splice(i, 1); ans.subjectLabels.splice(i, 1); }
+      else if (ans.subjects.length < 6) { ans.subjects.push(k); ans.subjectLabels.push(label); }
+      else { toast('Pick up to 6 subjects — you can add more later.', 'error'); return; }
+      draw();
+    });
+    const back = $('#ob-back');
+    if (back) back.onclick = () => { stepIdx = Math.max(0, stepIdx - 1); draw(); };
+    $('#ob-next').onclick = () => {
+      if (!valid(key)) return;
+      if (last) return finish();
+      stepIdx++; draw(); window.scrollTo(0, 0);
+    };
+    const skipStep = $('#ob-skip-step');
+    if (skipStep) skipStep.onclick = () => { if (last) return finish(); stepIdx++; draw(); };
+    const skip = $('#ob-skip');
+    if (skip) skip.onclick = skipSetup;
+    const cancel = $('#ob-cancel');
+    if (cancel) cancel.onclick = () => go('/app/account');
+  }
+  draw();
+}
+
 /* ---------------- account ---------------- */
 function viewAccount(main, u, d) {
   ensureData(d);
@@ -1671,6 +1977,10 @@ function viewAccount(main, u, d) {
         ${backendOn() ? '' : '<p class="small">Demo mode: details are saved on this device only, not to an online account.</p>'}
         ${savedRows.map(r => `<div class="row"><span>${r[0]}</span><span class="badge">${r[1]}</span></div>`).join('')}
         <p class="btn-row mt"><button class="btn btn-ghost btn-sm" id="a-export">⬇ Export my data (JSON)</button></p>
+      </div>
+      <div class="card"><h2>Your setup</h2>
+        ${onboardingSummaryHTML(d)}
+        <p class="btn-row mt"><a class="btn btn-ghost btn-sm" href="/app/onboarding?redo=1" data-link>${d.onboarding && d.onboarding.completed ? 'Redo setup' : 'Complete setup'}</a></p>
       </div>
       <div class="card"><h2>Change password</h2>
         <form id="pass-form">
@@ -1750,9 +2060,7 @@ function viewAccount(main, u, d) {
   $('#a-logout').onclick = logout;
   $('#a-delete').onclick = async () => {
     if (!confirm('Delete all your saved ReviseAI progress? This resets your course, plans, decks, scores, XP and streak. Your login account stays.')) return;
-    const fresh = seedData(u.name);
-    fresh.xp = 0; fresh.streak = 0; fresh.activity = [0, 0, 0, 0, 0, 0, 0];
-    fresh.weakTopics = []; fresh.decks = []; fresh.course = null;
+    const fresh = emptyState();
     store.set('reviseai_data_' + u.email, fresh);
     if (backendOn()) {
       const done = await Backend.deleteSavedData(u.name);

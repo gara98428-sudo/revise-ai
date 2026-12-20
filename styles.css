@@ -248,3 +248,8 @@ tr.me td{color:var(--heading);font-weight:800}
 .empty{text-align:center;padding:32px 18px;color:var(--muted-fg)}
 .small{font-size:14px}
 .mt{margin-top:18px}
+
+.auth-notice{background:rgba(239,68,68,.1);border:1px solid var(--red);border-radius:14px;padding:13px 16px;margin:14px 0}
+.auth-notice p{margin:0 0 8px}
+.btn[disabled]{opacity:.45;cursor:not-allowed;box-shadow:none}
+.ob-subject{cursor:pointer}
