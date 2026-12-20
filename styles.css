@@ -1323,3 +1323,11 @@ html[data-theme="dark"] .badge.grade-d{color:#fcd34d}
 
 .rb-face{animation:none!important}
 .rb-flip-inner{will-change:transform}
+
+/* Flashcard flip: bulletproof face swap (no 3D/backface fragility) */
+.rb-flip{perspective:none}
+.rb-flip-inner{display:grid;transform:none!important;transition:none;min-height:240px}
+.rb-face{grid-area:1/1;position:relative;inset:auto;backface-visibility:visible;-webkit-backface-visibility:visible;transition:opacity .22s ease,transform .22s ease}
+.rb-face-back{transform:none;opacity:0;visibility:hidden;pointer-events:none}
+.rb-flip.rb-flipped .rb-face-front{opacity:0;visibility:hidden;pointer-events:none;transform:scale(.985)}
+.rb-flip.rb-flipped .rb-face-back{opacity:1;visibility:visible;pointer-events:auto;transform:none}
