@@ -1195,3 +1195,127 @@ html[data-theme="dark"] .badge.grade-m{color:#fbbf24}
   .page-in{animation:none}
   .mode-card,.unit-row{transition:none}
 }
+
+/* ================================================================
+   Inside-app colour + motion pass (20 Dec 2026)
+   React Bits patterns ported in own code: BlurText greeting,
+   GradientText, SpotlightCard, AnimatedList stagger, Counter,
+   SpringCheck verdicts, Aurora wash. GSAP drives entrances;
+   initial states are set by GSAP only — no CSS-hidden content.
+   ================================================================ */
+.app-shell{position:relative;isolation:isolate;overflow-x:clip}
+.app-shell::before,.app-shell::after{content:"";position:fixed;inset:-22vmax;z-index:-1;
+  pointer-events:none;will-change:transform}
+.app-shell::before{background:
+  radial-gradient(38vmax 30vmax at 12% 8%,rgba(34,197,94,.20),transparent 65%),
+  radial-gradient(34vmax 28vmax at 88% 18%,rgba(45,212,191,.16),transparent 65%),
+  radial-gradient(30vmax 26vmax at 72% 92%,rgba(139,92,246,.14),transparent 65%);
+  animation:fx-aurora-a 26s ease-in-out infinite alternate}
+.app-shell::after{background:
+  radial-gradient(28vmax 24vmax at 82% 78%,rgba(59,130,246,.13),transparent 65%),
+  radial-gradient(26vmax 22vmax at 18% 88%,rgba(245,158,11,.10),transparent 65%);
+  animation:fx-aurora-b 32s ease-in-out infinite alternate}
+html[data-theme="dark"] .app-shell::before{background:
+  radial-gradient(38vmax 30vmax at 12% 8%,rgba(34,197,94,.26),transparent 65%),
+  radial-gradient(34vmax 28vmax at 88% 18%,rgba(45,212,191,.20),transparent 65%),
+  radial-gradient(30vmax 26vmax at 72% 92%,rgba(139,92,246,.22),transparent 65%)}
+html[data-theme="dark"] .app-shell::after{background:
+  radial-gradient(28vmax 24vmax at 82% 78%,rgba(59,130,246,.18),transparent 65%),
+  radial-gradient(26vmax 22vmax at 18% 88%,rgba(236,72,153,.12),transparent 65%)}
+@keyframes fx-aurora-a{from{transform:translate3d(-2%,-1%,0) scale(1)}to{transform:translate3d(3%,2.5%,0) scale(1.08)}}
+@keyframes fx-aurora-b{from{transform:translate3d(2%,2%,0) scale(1.05)}to{transform:translate3d(-3%,-2%,0) scale(1)}}
+/* glass cards over the wash */
+.app-shell .card,.app-shell .mode-card,.app-shell .unit-row{
+  background:color-mix(in srgb,var(--card) 88%,transparent);
+  -webkit-backdrop-filter:blur(14px) saturate(1.25);backdrop-filter:blur(14px) saturate(1.25);
+  box-shadow:0 10px 30px -18px rgba(16,24,40,.28)}
+.app-shell .side,.app-shell .bottom-nav{
+  background:color-mix(in srgb,var(--card) 82%,transparent);
+  -webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3)}
+/* greeting gradient + streak flame */
+.fx-grad-text{background:linear-gradient(92deg,#16a34a,#14b8a6 45%,#8b5cf6);
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.fx-flame{display:inline-block;animation:fx-flame 1.6s ease-in-out infinite;transform-origin:50% 85%}
+@keyframes fx-flame{0%,100%{transform:scale(1) rotate(-2deg)}50%{transform:scale(1.14) rotate(2deg)}}
+/* Continue card: gradient border + spotlight (desktop pointer) */
+.app-shell .continue-card{position:relative;overflow:hidden;border:1px solid transparent;
+  background:linear-gradient(color-mix(in srgb,var(--card) 92%,transparent),color-mix(in srgb,var(--card) 92%,transparent)) padding-box,
+  linear-gradient(120deg,#22c55e,#14b8a6 45%,#8b5cf6) border-box}
+.app-shell .continue-card::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;
+  transition:opacity .35s;background:radial-gradient(320px circle at var(--mx,50%) var(--my,50%),
+  rgba(45,212,191,.22),transparent 65%)}
+@media(hover:hover) and (pointer:fine){.app-shell .continue-card:hover::after{opacity:1}}
+/* unit / mode colour coding via --hue set in JS */
+.unit-row,.se-path-row,.mode-card{--hue:150}
+.unit-row{border-left:4px solid hsl(var(--hue) 75% 48%)}
+.unit-row .lesson-num{background:hsl(var(--hue) 80% 90%);color:hsl(var(--hue) 70% 32%)}
+html[data-theme="dark"] .unit-row .lesson-num{background:hsl(var(--hue) 45% 22%);color:hsl(var(--hue) 85% 78%)}
+.unit-row:hover,.mode-card:hover{border-color:hsl(var(--hue) 75% 48%);
+  transform:translateY(-2px);box-shadow:0 16px 34px -20px hsl(var(--hue) 80% 40%/.55)}
+.unit-row,.mode-card{transition:transform .22s cubic-bezier(.32,.72,0,1),border-color .22s,box-shadow .22s}
+.mode-card strong::before{content:"";display:block;width:34px;height:5px;border-radius:99px;
+  margin-bottom:8px;background:linear-gradient(90deg,hsl(var(--hue) 80% 50%),hsl(calc(var(--hue) + 45) 80% 55%))}
+.rb-ring-fg{stroke:hsl(var(--hue,150) 75% 45%)}
+.bar i{background:linear-gradient(90deg,#22c55e,#14b8a6 60%,#38bdf8)}
+/* micro-interactions */
+.app-shell .btn{transition:transform .14s cubic-bezier(.32,.72,0,1),filter .2s,background .2s}
+.app-shell .btn:active{transform:scale(.96)}
+.app-shell .card{transition:transform .22s cubic-bezier(.32,.72,0,1),box-shadow .22s}
+@media(hover:hover) and (pointer:fine){
+  .app-shell .stats .stat:hover,.app-shell .grid2 .card:hover{transform:translateY(-3px)}
+  .app-shell .option:hover{transform:translateY(-2px);border-color:var(--primary);
+    box-shadow:0 12px 26px -18px rgba(22,163,74,.65)}}
+.app-shell .option{transition:transform .18s cubic-bezier(.32,.72,0,1),border-color .18s,background .18s,box-shadow .18s}
+.se-key{background:linear-gradient(135deg,#22c55e,#14b8a6);color:#fff;font-weight:800}
+.se-option:nth-of-type(2) .se-key{background:linear-gradient(135deg,#38bdf8,#6366f1)}
+.se-option:nth-of-type(3) .se-key{background:linear-gradient(135deg,#a78bfa,#ec4899)}
+.se-option:nth-of-type(4) .se-key{background:linear-gradient(135deg,#f59e0b,#f97316)}
+/* verdicts */
+.rb-feedback-ok{background:linear-gradient(90deg,rgba(34,197,94,.20),rgba(45,212,191,.14));
+  border:1px solid rgba(34,197,94,.45);color:var(--heading)}
+.rb-feedback-no{background:linear-gradient(90deg,rgba(239,68,68,.16),rgba(245,158,11,.12));
+  border:1px solid rgba(239,68,68,.4);color:var(--heading)}
+.option.right{animation:fx-right-pulse .55s cubic-bezier(.32,.72,0,1)}
+@keyframes fx-right-pulse{0%{transform:scale(1)}35%{transform:scale(1.025)}100%{transform:scale(1)}}
+.badge.red{background:linear-gradient(90deg,#ef4444,#f97316);color:#fff}
+.badge.amber{background:linear-gradient(90deg,#f59e0b,#facc15);color:#422006}
+.fx-tag-pop{animation:fx-pop .45s cubic-bezier(.34,1.56,.64,1)}
+@keyframes fx-pop{0%{transform:scale(.6)}60%{transform:scale(1.18)}100%{transform:scale(1)}}
+.fx-xp-float{position:absolute;right:18px;top:14px;font-weight:900;color:#16a34a;
+  pointer-events:none;text-shadow:0 2px 10px rgba(34,197,94,.4)}
+.se-round,.se-complete,.lesson-card{position:relative;overflow:hidden}
+.se-round::before,.lesson-card::before{content:"";position:absolute;inset:0 0 auto;height:5px;
+  background:linear-gradient(90deg,#22c55e,#14b8a6,#38bdf8,#8b5cf6,#ec4899)}
+.se-complete::before{content:"";position:absolute;inset:0 0 auto;height:6px;
+  background:linear-gradient(90deg,#f59e0b,#ec4899,#8b5cf6,#38bdf8,#22c55e)}
+.fx-confetti{position:absolute;top:-12px;width:9px;height:14px;border-radius:3px;pointer-events:none;z-index:5}
+/* match + timers */
+.se-match-grid .option:disabled{border-color:rgba(34,197,94,.55);
+  background:linear-gradient(135deg,rgba(34,197,94,.16),rgba(45,212,191,.10))}
+.fx-timer-urgent{color:#ef4444!important;font-weight:900;animation:fx-pop .5s ease infinite alternate}
+/* coursework P/M/D */
+.badge.grade-p{background:rgba(59,130,246,.16);color:#1d4ed8}
+.badge.grade-m{background:rgba(139,92,246,.18);color:#6d28d9}
+.badge.grade-d{background:linear-gradient(90deg,rgba(245,158,11,.28),rgba(250,204,21,.28));color:#92400e}
+html[data-theme="dark"] .badge.grade-p{color:#93c5fd}
+html[data-theme="dark"] .badge.grade-m{color:#c4b5fd}
+html[data-theme="dark"] .badge.grade-d{color:#fcd34d}
+.crit-row{border-radius:14px;padding:8px 10px;transition:background .2s}
+.crit-row:hover{background:color-mix(in srgb,var(--primary) 6%,transparent)}
+.crit-row input[type="checkbox"]{accent-color:#16a34a}
+.crit-row input[type="checkbox"]:checked{animation:fx-pop .35s cubic-bezier(.34,1.56,.64,1)}
+/* tutor */
+.msg.bot{border:1px solid color-mix(in srgb,#14b8a6 35%,var(--border))}
+.msg.me{background:linear-gradient(135deg,#16a34a,#0d9488);color:#fff}
+.se-cites .badge{background:rgba(20,184,166,.16);color:var(--heading)}
+.chips .chip,.se-follow-chips .chip{transition:transform .16s,background .2s}
+.chips .chip:hover{transform:translateY(-2px)}
+/* steps + lesson */
+.step.on{background:linear-gradient(90deg,#16a34a,#0d9488)}
+.se-keypoint{border-left:4px solid #14b8a6}
+@media (prefers-reduced-motion: reduce){
+  .app-shell::before,.app-shell::after,.fx-flame,.option.right,.fx-tag-pop,
+  .fx-timer-urgent,.crit-row input[type="checkbox"]:checked{animation:none!important}
+  .unit-row,.mode-card,.app-shell .card,.app-shell .option,.app-shell .btn{transition:none}
+  .unit-row:hover,.mode-card:hover,.app-shell .option:hover{transform:none}
+}

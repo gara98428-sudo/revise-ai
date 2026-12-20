@@ -453,6 +453,7 @@ function rbEnhance(root){
     animateCount(el,Number(el.dataset.rbNum)||0,el.dataset.rbSuffix||'');
   });
   rbMountPills(root);
+  if(typeof fxSessionContent==='function') fxSessionContent(root);
 }
 /* FLIP-gliding active pill for bottom nav + sidebar */
 function rbMountPills(root){
@@ -512,8 +513,17 @@ function rbStopLenis(){
   document.documentElement.classList.remove('lenis','lenis-smooth');
 }
 function rbStartLenis(){
-  /* Landing / long marketing scroll only. Never app/auth/onboarding/sheets. */
-  if(reducedMotion()||typeof window==='undefined'||!window.Lenis||location.pathname!=='/') return;
+  /* Landing + desktop app hub pages. Never sessions/auth/onboarding,
+     never touch (syncTouch off, fine-pointer + wide only inside app). */
+  if(reducedMotion()||typeof window==='undefined'||!window.Lenis) return;
+  const p=location.pathname.replace(/\/+$/,'')||'/';
+  const session=['/app/study','/app/study/flip','/app/learn/unit','/app/learn/lesson',
+    '/app/quizzes/test','/app/quizzes/match','/app/coursework/unit',
+    '/app/decks/create','/app/decks/import','/app/onboarding'].includes(p);
+  if(session||p.startsWith('/auth')) return;
+  if(p.startsWith('/app')&&(!window.matchMedia||
+    !window.matchMedia('(hover:hover) and (pointer:fine) and (min-width:900px)').matches)) return;
+  if(p!=='/'&&!p.startsWith('/app')) return;
   rbStopLenis();
   try{
     rbLenis=new Lenis({ syncTouch:false, smoothWheel:true, lerp:.09 });
@@ -638,23 +648,162 @@ function rbLandingFX(){
     ScrollTrigger.refresh();
   }
 }
-/* Per-view FX after every render: kill old triggers, Lenis landing-only */
+/* ===== Inside-app colour + motion (GSAP timelines, own-code React Bits
+   patterns: BlurText, SpotlightCard, AnimatedList, Counter, SpringCheck).
+   Progressive enhancement: initial states set by GSAP only, so content
+   is fully visible if the CDN fails. Reduced motion = instant. ===== */
+const FX_HUES=[150,190,230,265,310,20,45,95];
+function fxHueAssign(root){
+  if(!root||!root.querySelectorAll) return;
+  root.querySelectorAll('.unit-row,.se-path-row,.mode-card').forEach((el,i)=>{
+    if(!el.style.getPropertyValue('--hue'))
+      el.style.setProperty('--hue',String(FX_HUES[i%FX_HUES.length]));
+  });
+}
+function fxConfetti(card){
+  if(!card||reducedMotion()||!rbGsapInit()) return;
+  const colours=['#22c55e','#14b8a6','#38bdf8','#8b5cf6','#ec4899','#f59e0b'];
+  for(let i=0;i<42;i++){
+    const p=document.createElement('span');
+    p.className='fx-confetti'; p.setAttribute('aria-hidden','true');
+    p.style.left=(4+Math.random()*92)+'%';
+    p.style.background=colours[i%colours.length];
+    card.appendChild(p);
+    gsap.to(p,{y:card.offsetHeight+40,x:(Math.random()-.5)*130,
+      rotation:(Math.random()-.5)*560,opacity:0,
+      duration:1.15+Math.random()*.8,delay:Math.random()*.25,ease:'power1.in',
+      onComplete:()=>p.remove()});
+  }
+}
+function fxXpFloat(card,xp){
+  if(!card||!xp||reducedMotion()||!rbGsapInit()) return;
+  const el=document.createElement('span');
+  el.className='fx-xp-float'; el.textContent='+'+xp+' XP';
+  el.setAttribute('aria-hidden','true'); card.appendChild(el);
+  gsap.fromTo(el,{y:8,opacity:0,scale:.8},{y:-34,opacity:1,scale:1.12,duration:.5,ease:'back.out(2)'});
+  gsap.to(el,{opacity:0,y:-52,delay:.75,duration:.4,onComplete:()=>el.remove()});
+}
+/* Animate newly-inserted session content (called from rbEnhance, which
+   the MutationObserver already runs on every DOM swap). */
+function fxSessionContent(root){
+  if(!root||!root.querySelectorAll) return;
+  fxHueAssign(root);
+  /* verdict pop + XP float + wrong shake */
+  root.querySelectorAll('.se-verdict:not([data-fx])').forEach(v=>{
+    v.dataset.fx='1';
+    const card=v.closest('.se-round,.card');
+    const m=v.textContent.match(/\+(\d+)\s*XP/);
+    if(v.classList.contains('rb-feedback-ok')) fxXpFloat(card,m?Number(m[1]):0);
+    if(reducedMotion()||!rbGsapInit()) return;
+    gsap.from(v,{y:10,opacity:0,scale:.97,duration:.32,ease:'back.out(1.8)',clearProps:'transform,opacity'});
+    if(v.classList.contains('rb-feedback-no')&&card)
+      gsap.fromTo(card,{x:0},{x:-5,duration:.05,repeat:5,yoyo:true,clearProps:'x'});
+  });
+  if(reducedMotion()||!rbGsapInit()) return;
+  /* question / lesson / complete cards */
+  root.querySelectorAll('.se-round:not([data-fx]),.lesson-card:not([data-fx]),.se-complete:not([data-fx])')
+  .forEach(card=>{
+    card.dataset.fx='1';
+    const prompt=card.querySelector('.se-prompt,.se-lesson-text,h2');
+    const opts=card.querySelectorAll('.se-option,.se-match-grid .option,.se-pills .btn');
+    const tl=gsap.timeline({defaults:{ease:'power3.out'}});
+    tl.from(card,{y:22,opacity:0,scale:.985,duration:.38,clearProps:'transform,opacity'});
+    if(prompt) tl.from(prompt,{y:14,opacity:0,filter:'blur(6px)',duration:.34,
+      clearProps:'transform,opacity,filter'},'-=.22');
+    if(opts.length) tl.from(opts,{y:14,opacity:0,duration:.3,stagger:.045,
+      clearProps:'transform,opacity'},'-=.2');
+    const tag=card.querySelector('.badge.red,.badge.amber');
+    if(tag) tag.classList.add('fx-tag-pop');
+    if(card.classList.contains('se-complete')) fxConfetti(card);
+  });
+  /* tutor bubbles + chips, criteria rows, preview rows */
+  root.querySelectorAll('.msg:not([data-fx])').forEach(m=>{
+    m.dataset.fx='1';
+    gsap.from(m,{y:12,opacity:0,scale:.98,duration:.3,ease:'power3.out',clearProps:'transform,opacity'});
+  });
+  const chips=[...root.querySelectorAll('.se-follow-chips .chip:not([data-fx]),.se-cites .badge:not([data-fx])')];
+  if(chips.length){ chips.forEach(c=>c.dataset.fx='1');
+    gsap.from(chips,{y:8,opacity:0,scale:.9,duration:.28,stagger:.05,ease:'back.out(2)',clearProps:'transform,opacity'}); }
+  const crit=[...root.querySelectorAll('.crit-row:not([data-fx])')].slice(0,16);
+  if(crit.length){ crit.forEach(c=>c.dataset.fx='1');
+    gsap.from(crit,{x:-14,opacity:0,duration:.32,stagger:.03,ease:'power3.out',clearProps:'transform,opacity'}); }
+  /* match timer urgency + test timer */
+  root.querySelectorAll('[id*="timer"],[class*="timer"]').forEach(t=>{
+    const secs=parseFloat(t.textContent);
+    if(!isNaN(secs)&&secs>0&&secs<=10) t.classList.add('fx-timer-urgent');
+  });
+}
+/* Dashboard spotlight + tilt (desktop pointer only) */
+function fxSpotlight(root){
+  const card=root.querySelector?root.querySelector('.continue-card'):null;
+  if(!card||card.dataset.fxSpot||reducedMotion()) return;
+  if(!window.matchMedia||!window.matchMedia('(hover:hover) and (pointer:fine)').matches) return;
+  card.dataset.fxSpot='1';
+  card.addEventListener('pointermove',e=>{
+    const r=card.getBoundingClientRect();
+    card.style.setProperty('--mx',((e.clientX-r.left)/r.width*100)+'%');
+    card.style.setProperty('--my',((e.clientY-r.top)/r.height*100)+'%');
+    if(rbGsapInit()) gsap.to(card,{rotateX:-((e.clientY-r.top)/r.height-.5)*2.4,
+      rotateY:((e.clientX-r.left)/r.width-.5)*2.4,transformPerspective:900,duration:.4,ease:'power2.out'});
+  });
+  card.addEventListener('pointerleave',()=>{
+    if(rbGsapInit()) gsap.to(card,{rotateX:0,rotateY:0,duration:.5,ease:'power3.out',clearProps:'transform'});
+  });
+}
+/* Per-view FX after every render */
 function rbViewFX(){
   const path=location.pathname.replace(/\/+$/,'')||'/';
   if(path!=='/') rbKillScrollFX();
   if(path==='/'){ rbLandingFX(); return; }
+  fxHueAssign(app);
   app.querySelectorAll('[data-rb-ring]').forEach(r=>rbSetRing(r,Number(r.dataset.rbRing)||0));
-  if(reducedMotion()) return;
-  if(path.startsWith('/app')){
-    rbGsapStagger(app,'.main .card');
-    if(rbGsapInit()){
-      const rects=app.querySelectorAll('.main svg rect');
-      if(rects.length) gsap.from(rects,{scaleY:0,transformOrigin:'50% 100%',duration:.6,ease:'power3.out',stagger:.05,clearProps:'transform'});
-      const dots=app.querySelectorAll('.rb-week-dot.on');
-      if(dots.length) gsap.from(dots,{scale:0,duration:.4,ease:'back.out(2)',stagger:.05,clearProps:'transform'});
-    }
+  if(path==='/auth'){ if(!reducedMotion()) rbGsapStagger(app,'.auth-inner > *'); return; }
+  if(!path.startsWith('/app')) return;
+  /* greeting gradient + streak flame (dashboard) */
+  const h1=app.querySelector('.main h1');
+  if(h1&&path==='/app'&&!h1.dataset.fxGrad){
+    h1.dataset.fxGrad='1';
+    h1.innerHTML=h1.innerHTML.replace(/^(Hey,\s*)(.+)$/,'$1<span class="fx-grad-text">$2</span>');
   }
-  if(path==='/auth') rbGsapStagger(app,'.auth-inner > *');
+  app.querySelectorAll('.stat .lbl').forEach(l=>{
+    if(/Day streak/.test(l.textContent)&&!l.dataset.fxFlame){
+      l.dataset.fxFlame='1'; l.innerHTML='<span class="fx-flame" aria-hidden="true">🔥</span> '+l.innerHTML; }
+  });
+  fxSpotlight(app);
+  fxSessionContent(app);
+  if(reducedMotion()) return;
+  rbStartLenis();
+  if(!rbGsapInit()) return;
+  /* page timeline: header blur-rise, then cards/rows stagger */
+  const main=app.querySelector('.main');
+  if(main){
+    const tl=gsap.timeline({defaults:{ease:'power3.out'}});
+    const head=main.querySelectorAll(':scope > h1,:scope > .lede,:scope > .screen-head,:scope > .small');
+    if(head.length) tl.from(head,{y:18,opacity:0,filter:'blur(6px)',duration:.4,stagger:.06,
+      clearProps:'transform,opacity,filter'});
+    const blocks=[...main.querySelectorAll(':scope > .card,:scope > .stats,:scope > .grid2,:scope > .mode-grid,:scope > .unit-list,:scope > .btn-row,:scope > p.mt')]
+      .filter(el=>!el.classList.contains('se-round')&&!el.classList.contains('se-complete'));
+    if(blocks.length) tl.from(blocks.slice(0,10),{y:24,opacity:0,scale:.99,duration:.42,stagger:.06,
+      clearProps:'transform,opacity'},'-=.25');
+    const rows=main.querySelectorAll('.unit-row,.mode-card,.se-path-row');
+    if(rows.length) tl.from([...rows].slice(0,12),{x:-16,opacity:0,duration:.36,stagger:.04,
+      clearProps:'transform,opacity'},'-=.3');
+  }
+  const rects=app.querySelectorAll('.main svg rect');
+  if(rects.length) gsap.from(rects,{scaleY:0,transformOrigin:'50% 100%',duration:.6,ease:'power3.out',stagger:.05,clearProps:'transform'});
+  const dots=app.querySelectorAll('.rb-week-dot.on');
+  if(dots.length) gsap.from(dots,{scale:0,duration:.4,ease:'back.out(2)',stagger:.05,clearProps:'transform'});
+  /* rings below the fold draw in on scroll */
+  if(window.ScrollTrigger){
+    app.querySelectorAll('[data-rb-ring]').forEach(r=>{
+      const rect=r.getBoundingClientRect();
+      if(rect.top>window.innerHeight){
+        ScrollTrigger.create({trigger:r,start:'top 88%',once:true,
+          onEnter:()=>rbSetRing(r,Number(r.dataset.rbRing)||0)});
+      }
+    });
+    ScrollTrigger.refresh();
+  }
 }
 
 /* Skeleton handoff: grey shapes matching content, never a bare text card. */
@@ -918,7 +1067,7 @@ function go(path) {
   const from=location.pathname;
   history.pushState({}, '', path);
   rbNavDir=rbDirection(from,path.split('?')[0]);
-  render(); window.scrollTo(0, 0);
+  render(); if(rbLenis){ try{ rbLenis.scrollTo(0,{immediate:true}); }catch(e){ window.scrollTo(0,0); } } else window.scrollTo(0, 0);
 }
 document.addEventListener('click', e => {
   const a = e.target.closest('[data-link]');
@@ -3016,7 +3165,7 @@ function mountMatchGame(zone, d, opts) {
     zone.innerHTML = `<div class="card se-round">
       <div class="se-head"><span class="small"><strong style="color:var(--heading)">Match</strong>
         · ${matched.size}/${mq.pairs.length} pairs · ${wrong} wrong (+1s each)</span>
-        <span class="badge" id="match-clock">${fmt(elapsed + wrong * 1000)}</span>
+        <span class="badge amber" id="match-clock">${fmt(elapsed + wrong * 1000)}</span>
         ${best ? `<span class="badge">Best ${fmt(best)}</span>` : ''}</div>
       <h2 class="se-prompt">Match each term to its meaning — fast.</h2>
       <div class="se-match-grid">
@@ -3127,7 +3276,7 @@ function mountTestMode(zone, d, opts) {
     zone.innerHTML = `<div class="card se-round">
       <div class="se-head"><span class="small"><strong style="color:var(--heading)">Test mode</strong>
         · Question ${idx + 1} of ${questions.length} · ${q.marks || 2} marks</span>
-        <span class="badge" id="test-clock">${clockText()}</span></div>
+        <span class="badge amber" id="test-clock">${clockText()}</span></div>
       <div class="bar" style="margin:10px 0 16px"><i style="width:${idx / questions.length * 100}%"></i></div>
       <h2 class="se-prompt">${esc(q.prompt)}</h2>
       <label for="test-answer">Your answer</label>
@@ -3197,7 +3346,8 @@ function mountTestMode(zone, d, opts) {
   timer = setInterval(() => {
     if (!zone.isConnected) { clearInterval(timer); return; }
     const clock = zone.querySelector('#test-clock');
-    if (clock) clock.textContent = clockText();
+    if (clock) { clock.textContent = clockText();
+      clock.classList.toggle('fx-timer-urgent', deadline - Date.now() < 60000); }
     if (Date.now() > deadline && idx < questions.length) {
       toast('Time up — finishing your test with what you have.', null);
       idx = questions.length; draw();
