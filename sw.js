@@ -1,7 +1,7 @@
 /* ReviseAI service worker — installable PWA, offline app shell.
    Bump VERSION together with the ?v= cache-buster in index.html on
    every deploy so old shells are dropped cleanly. */
-const VERSION = '20261221h';
+const VERSION = '20261221i';
 const SHELL_CACHE = 'reviseai-shell-' + VERSION;
 const DATA_CACHE = 'reviseai-data-v1';
 const SHELL = [

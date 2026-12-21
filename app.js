@@ -1053,7 +1053,8 @@ function emptyState() {
     streakInfo: { freezes: 0, lastStudy: null, prevStreak: 0, repairFor: null, freezeAwarded: [] },
     decks: [], onboarding: null, lastActivity: null, prefs: {},
     starred: {}, studySettings: null, dailyQuest: null, matchBest: {}, lessonProgress: {},
-    reminders: null, diagnostic: null
+    reminders: null, diagnostic: null,
+    keys: 8, coins: 0, archivedDecks: [], liveRoom: null
   };
 }
 function data() {
@@ -1084,7 +1085,7 @@ async function syncDown() {
     }
   } catch (e) { /* offline / RLS not set up yet: local cache keeps working */ }
 }
-function addXP(d, n) { ensureData(d); d.xp += n; d.activity[6] += n; touchStreak(d); }
+function addXP(d, n) { ensureData(d); d.xp += n; d.coins = (d.coins||0) + Math.max(1, Math.ceil(n/2)); d.activity[6] += n; touchStreak(d); }
 
 
 /* ---------------- ReviseAI content backend (data/ built by tools/build-data.py) ---------------- */
@@ -1907,6 +1908,11 @@ function viewApp(path) {
   if (path === '/app/diagnostic') return viewDiagnostic(main, d);
   if (path === '/app/decks/create') return viewDeckCreate(main, d);
   if (path === '/app/decks/import') return viewDeckImport(main, d);
+  if (path === '/app/decks/youtube') return viewDeckYouTube(main, d);
+  if (path === '/app/decks/record') return viewDeckRecord(main, d);
+  if (path === '/app/decks/manual') return viewDeckManual(main, d);
+  if (path === '/app/decks/course') return viewDeckCourse(main, d);
+  if (path === '/app/live') return viewLive(main, u, d);
   if (path === '/app/learn') return viewLearn(main, d);
   if (path === '/app/learn/unit') return viewLearnUnit(main, d);
   if (path === '/app/learn/lesson') return viewLearnLesson(main, d);
@@ -2177,7 +2183,11 @@ function viewDashboard(main, u, d) {
   })();
   main.innerHTML = `
     ${head('Hey, ' + esc(u.name.split(' ')[0]), 'Here is your revision at a glance. Keep the streak alive.')}
-    <p class="small"><span class="sync-pill" id="sync-indicator">${esc(syncStatusLabel())}</span></p>
+    <p class="small hud-pills"><span class="sync-pill" id="sync-indicator">${esc(syncStatusLabel())}</span>
+      <span class="hud-pill" title="Coins — earned studying, spend on keys and streak freezes">🪙 <b data-count-key="coins">0</b></span>
+      <span class="hud-pill" title="Day streak">🔥 <b>${d.streak}</b></span>
+      <span class="hud-pill" title="Hint keys">🔑 <b>${d.keys}</b></span>
+      <a class="hud-pill live-pill" href="/app/live" data-link><span class="live-dot"></span>Live</a></p>
     <div class="card continue-card rb-board-card" data-lib="Libraries.dev border-beam (one per view) + BoardUI">
       <h2>${la ? 'Jump back in' : 'Ready when you are'}</h2>
       <p>${la ? esc(la.label) : 'Start your first study round — mixed questions, misses come back, everything free.'}
@@ -2206,6 +2216,7 @@ function viewDashboard(main, u, d) {
   maybeNotifyReminder(d);
   animateCount(main.querySelector('[data-count-key="streak"]'), d.streak);
   animateCount(main.querySelector('[data-count-key="xp"]'), d.xp);
+  animateCount(main.querySelector('[data-count-key="coins"]'), d.coins);
   /* streak repair (real data, honest empty state) */
   ensureData(d);
   if (d.streakInfo.repairFor === todayStr(-1) && d.streakInfo.prevStreak > 1) {
@@ -2963,6 +2974,7 @@ function mountStudyRound(zone, d, opts) {
   const result = { answered: 0, correct: 0, xp: 0, misses: [], forgottenCleared: 0 };
   const missedIds = new Set();
   let idx = 0, settingsOpen = false;
+  let hearts = 10, correctRun = 0; // session lives — display only, never locks study
   if (!queue.length) {
     zone.innerHTML = `<div class="card empty"><h2>Nothing to study here yet</h2>
       <p>Try another topic or subject — everything is free.</p></div>`;
@@ -3007,13 +3019,14 @@ function mountStudyRound(zone, d, opts) {
   }
   function finish() {
     document.removeEventListener('keydown', onKey);
+    d.keys++; d.coins += 10; saveData(d); // round-complete bonus
     const masteryAfter = seMastery(d, course, topicItems.length ? topicItems : pool);
     const pct = result.answered ? Math.round(result.correct / result.answered * 100) : 0;
     zone.innerHTML = `<div class="card center se-complete">
       <h2>Round complete 🎉</h2>
       <div class="rb-demo-score" style="justify-content:center">${rbRingHTML(pct, 'Accuracy')}</div>
       <p style="font-size:19px"><strong style="color:var(--heading)">${result.correct}/${result.answered} correct</strong>
-        · +${result.xp} XP${result.forgottenCleared ? ' · ' + result.forgottenCleared + ' forgotten cleared' : ''}</p>
+        · +${result.xp} XP · 🔑 +1 key · 🪙 +10 coins${result.forgottenCleared ? ' · ' + result.forgottenCleared + ' forgotten cleared' : ''}</p>
       <p class="small">${opts.topic ? esc(opts.topic) + ' mastery' : 'Mastery'}:
         ${masteryBefore}% → <strong style="color:var(--heading)">${masteryAfter}%</strong>
         · Daily quest ${Math.min(seDailyCount(d), seDailyTarget(d))}/${seDailyTarget(d)} questions</p>
@@ -3092,18 +3105,35 @@ function mountStudyRound(zone, d, opts) {
   }
   function headerHTML(q) {
     const done = Math.min(idx, total0);
+    const pct = total0 ? done / total0 * 100 : 0;
+    const topics = [...new Set(pool.map(i => i.topic).filter(Boolean))];
+    const shields = (d.streakInfo && d.streakInfo.freezes) || 0;
     return `<div class="se-head">
-      <span class="small"><strong style="color:var(--heading)">${esc(opts.title || 'Study round')}</strong>
-        · ${Math.min(idx + 1, queue.length)} of ${queue.length}</span>
+      <select id="se-topic" class="se-topic-select" aria-label="Switch topic" ${topics.length ? '' : 'disabled'}>
+        <option value="">${esc(opts.title || 'All topics')}</option>
+        ${topics.map(t => `<option value="${esc(t)}" ${opts.topic === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+      </select>
+      <span class="small">${Math.min(idx + 1, queue.length)} of ${queue.length}</span>
       <span class="badge ${q.tag === 'Forgotten' ? 'red' : q.tag === 'Due' ? 'amber' : ''}">${esc(q.tag || 'New')}</span>
       <button type="button" class="icon-btn" id="se-cog" aria-label="Round settings" aria-expanded="${settingsOpen}">⚙</button>
       <button type="button" class="icon-btn" id="se-star" aria-label="Star this item"
         aria-pressed="${seIsStarred(d, course, q.item)}">${seIsStarred(d, course, q.item) ? '★' : '☆'}</button>
     </div>
-    <div class="bar" style="margin:10px 0 16px"><i style="width:${total0 ? done / total0 * 100 : 0}%"></i></div>
+    <div class="se-progress"><i style="width:${pct}%"></i><span class="se-progress-dot" style="left:${pct}%"></span></div>
+    <div class="se-hud">
+      <span class="hud-pill" title="Hint keys — earn 1 per 5 correct">🔑 <b>${d.keys}</b></span>
+      <span class="hud-pill hearts" title="Session hearts — refills free, never locks study">❤️ <b>${hearts}</b></span>
+      <span class="hud-pill shields" title="Blue hearts: streak shields from streak milestones">💙 <b>${shields}</b></span>
+      <span class="hud-pill xp-pill" id="se-xp-pill">+${result.xp} XP</span>
+    </div>
     ${settingsHTML()}`;
   }
   function wireHeader(q) {
+    const topicSel = zone.querySelector('#se-topic');
+    if (topicSel) topicSel.onchange = () => {
+      mountStudyRound(zone, d, Object.assign({}, opts,
+        { topic: topicSel.value || undefined, title: topicSel.value || opts.title }));
+    };
     const cog = zone.querySelector('#se-cog');
     if (cog) cog.onclick = () => { settingsOpen = !settingsOpen; draw(); };
     const star = zone.querySelector('#se-star');
@@ -3116,11 +3146,57 @@ function mountStudyRound(zone, d, opts) {
     wireSettings();
   }
   function pillsHTML(q) {
-    return `<div class="btn-row se-pills">
-      <button type="button" class="btn btn-ghost btn-sm" id="se-hint">Hint</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="se-reveal">Reveal</button>
-      <button type="button" class="btn btn-ghost btn-sm" id="se-explain-btn">Explain</button>
+    return `<div class="se-pills">
+      <button type="button" class="btn btn-ghost se-pill" id="se-hint">🔑 Hint</button>
+      <button type="button" class="btn btn-ghost se-pill" id="se-reveal">🔍 Reveal</button>
+      <button type="button" class="btn btn-ghost se-pill" id="se-explain-btn">✨ Explain</button>
+      <button type="button" class="btn btn-ghost se-pill" id="se-ask-friend">💬 Ask a friend</button>
+    </div>
+    <div id="se-friend-box" hidden>
+      <p class="btn-row">
+        <button type="button" class="btn btn-green btn-sm" id="se-share-q">Share question</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="se-ai-friend">Ask AI friend</button>
+      </p><div id="se-friend-out"></div>
     </div>${explainHTML(q)}`;
+  }
+  function wireAskFriend(q) {
+    const btn = zone.querySelector('#se-ask-friend');
+    const box = zone.querySelector('#se-friend-box');
+    if (!btn || !box) return;
+    btn.onclick = () => { box.hidden = !box.hidden;
+      if (!box.hidden && rbHasGsap() && !reducedMotion())
+        gsap.from(box, { y: 10, opacity: 0, duration: .3, ease: 'back.out(1.8)', clearProps: 'transform,opacity' }); };
+    const share = zone.querySelector('#se-share-q');
+    if (share) share.onclick = async () => {
+      const text = 'Can you help me with this? ' + q.prompt +
+        (q.options && q.options.length ? '\nOptions: ' + q.options.join(' / ') : '') +
+        '\n— studying on ReviseAI (free): https://reviseaii.co.uk';
+      try {
+        if (navigator.share) { await navigator.share({ title: 'ReviseAI question', text }); return; }
+        throw new Error('no share');
+      } catch (e) {
+        try { await navigator.clipboard.writeText(text); toast('Question copied — paste it to a friend.', 'success'); }
+        catch (e2) { toast('Copy this: ' + text.slice(0, 120), null); }
+      }
+    };
+    const ai = zone.querySelector('#se-ai-friend');
+    if (ai) ai.onclick = async () => {
+      const out = zone.querySelector('#se-friend-out');
+      ai.disabled = true; ai.textContent = 'AI friend thinking…';
+      let reply = null;
+      try {
+        const r = await fetch('/api/tutor', { method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ mode: 'ask',
+            message: 'A friend is stuck on this question. Give a nudge and explain the idea, then let them answer: ' + q.prompt,
+            context: { course: course ? courseLabel(course) : '', snippets: [q.item.explain || ''] } }) });
+        const j = await r.json().catch(() => null);
+        if (r.ok && j && j.reply) reply = j.reply;
+      } catch (e) {}
+      out.innerHTML = reply ? `<div class="se-ai-reply">${mdHTML(reply)}</div>`
+        : `<p class="small">AI friend is busy — try Explain, or share the question with a real friend.</p>`;
+      ai.disabled = false; ai.textContent = 'Ask AI friend';
+    };
   }
   function next() { idx++; draw(); }
   function verdictHTML(kind, text, xp) {
@@ -3145,9 +3221,9 @@ function mountStudyRound(zone, d, opts) {
       ${isChoice ? `
         ${settings.hideOptions && !q.optionsShown
           ? `<p class="btn-row"><button type="button" class="btn btn-ghost" id="se-show-options">Think first — then show options</button></p>`
-          : options.map((o, i) => `<button type="button" class="option se-option" data-opt="${i}"
+          : `<div class="se-options">${options.map((o, i) => `<button type="button" class="option se-option" data-opt="${i}"
               ${q.eliminated && q.eliminated.includes(i) ? 'disabled style="opacity:.35"' : ''}>
-              <span class="se-key">${i + 1}</span> ${esc(o)}</button>`).join('')}`
+              <span class="se-key">${i + 1}</span> ${esc(o)}</button>`).join('')}</div>`}`
       : `<form id="se-typed-form">
           <label for="se-typed">${q.format === 'cloze' ? 'Type the missing word/phrase' : 'Type your answer'}</label>
           <input id="se-typed" type="text" autocomplete="off" autocapitalize="off"
@@ -3159,7 +3235,7 @@ function mountStudyRound(zone, d, opts) {
       <div id="se-feedback">${q.feedback || ''}</div>
       ${pillsHTML(q)}
     </div>`;
-    wireHeader(q); wireExplain(q);
+    wireHeader(q); wireExplain(q); wireAskFriend(q);
     const showOpt = zone.querySelector('#se-show-options');
     if (showOpt) showOpt.onclick = () => { q.optionsShown = true; draw(); };
     const input = zone.querySelector('#se-typed');
@@ -3177,6 +3253,8 @@ function mountStudyRound(zone, d, opts) {
   function resolveCorrect(q, how) {
     q.resolved = true;
     result.answered++; result.correct++;
+    correctRun++;
+    if (correctRun % 5 === 0) { d.keys++; setTimeout(() => toast('🔑 +1 key — 5 correct. Keys unlock hints.', 'success'), 250); }
     if (q.isRequeue && missedIds.has(q.item.id)) result.forgottenCleared++;
     record(q, true, q.format === 'typed' || q.format === 'cloze');
     const xp = award(q, how);
@@ -3187,6 +3265,9 @@ function mountStudyRound(zone, d, opts) {
   function resolveWrong(q, text) {
     q.resolved = true;
     result.answered++;
+    hearts = Math.max(0, hearts - 1);
+    if (hearts === 0) { hearts = 10;
+      setTimeout(() => toast('💚 Hearts refilled free — ReviseAI never locks you out. Keep going.', 'success'), 250); }
     record(q, false, false);
     /* Default inline why-feedback: why the correct answer is correct,
        and (for MCQ) why the chosen option was wrong where data allows. */
@@ -3279,8 +3360,11 @@ function mountStudyRound(zone, d, opts) {
   function wirePills(q) {
     const hint = zone.querySelector('#se-hint');
     if (hint) hint.onclick = () => {
-      if (q.resolved) return;
-      q.hintUsed = true;
+      if (q.resolved || q.hintUsed) return;
+      if (d.keys > 0) { d.keys--; }
+      else if (d.coins >= 20) { d.coins -= 20; toast('🪙 20 coins spent on a hint.', null); }
+      else { toast('No keys left — earn 1 per 5 correct, or finish the round. Study is never locked.', null); return; }
+      q.hintUsed = true; saveData(d);
       if (q.format === 'mcq') {
         const wrongIdx = q.options.map((o, i) => i)
           .filter(i => seNorm(q.options[i]) !== seNorm(q.answer) &&
@@ -3328,7 +3412,7 @@ function mountStudyRound(zone, d, opts) {
       <div id="se-feedback">${q.feedback || ''}</div>
       ${pillsHTML(q)}
     </div>`;
-    wireHeader(q); wireExplain(q);
+    wireHeader(q); wireExplain(q); wireAskFriend(q);
     zone.querySelectorAll('.se-match-left').forEach(b => b.onclick = () => {
       q.selected = b.dataset.id; drawMatching(q);
     });
@@ -3406,7 +3490,7 @@ function mountStudyRound(zone, d, opts) {
         </div>` : ''}
       ${pillsHTML(q)}
     </div>`;
-    wireHeader(q); wireExplain(q);
+    wireHeader(q); wireExplain(q); wireAskFriend(q);
     const ta = zone.querySelector('#se-exam-answer');
     if (ta) ta.oninput = () => { q.typedValue = ta.value; };
     const reveal = zone.querySelector('#se-reveal');
@@ -4338,6 +4422,17 @@ function viewDeckImport(main, d) {
   };
 }
 
+function hexRingHTML(pct, hue) {
+  const p = Math.max(0, Math.min(100, Math.round(pct || 0)));
+  const per = 6 * 15; // hexagon perimeter approx for r=15 sides
+  return `<svg class="hex-ring" viewBox="0 0 40 40" role="img" aria-label="${p}% mastery">
+    <polygon points="20,3 35,11.5 35,28.5 20,37 5,28.5 5,11.5" class="hex-bg"/>
+    <polygon points="20,3 35,11.5 35,28.5 20,37 5,28.5 5,11.5" class="hex-fg"
+      style="stroke:hsl(${hue} 85% 55%);stroke-dasharray:${per};stroke-dashoffset:${per * (1 - p / 100)}"/>
+    <text x="20" y="24" text-anchor="middle" class="hex-text">${p}%</text></svg>`;
+}
+const deckHue = str => { let h = 0; for (const ch of String(str)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
+
 function viewFlashcards(main, d) {
   ensureData(d);
   const params = new URLSearchParams(location.search);
@@ -4350,113 +4445,581 @@ function viewFlashcards(main, d) {
       (q.toString() ? '?' + q.toString() : ''));
     return viewApp(params.get('mode') === 'flip' ? '/app/study/flip' : '/app/study');
   }
+  let tab = params.get('tab') === 'official' ? 'official' : 'mine';
+  let subjectFilter = 'All';
+  let showArchived = false;
+  let catalog = null, chosen = [];
   main.innerHTML = `
-    ${head('Study', 'Pick a mode. Each one opens its own focused screen — one question at a time, misses come back.')}
-    <div id="fc-picker"></div>
-    <div class="card mt"><div id="fc-subject">${loadingHTML('your subject')}</div></div>
-    <div class="card mt"><h2>Your decks</h2>
+    <div class="decks-head">
+      <h1>Decks</h1>
+      <span class="hud-pills">
+        <span class="hud-pill" title="Day streak">🔥 <b>${d.streak}</b></span>
+        <span class="hud-pill" title="Coins — earned studying">🪙 <b id="deck-coins">${d.coins}</b></span>
+        <span class="hud-pill" title="Hint keys">🔑 <b id="deck-keys">${d.keys}</b></span>
+        <a class="hud-pill live-pill" href="/app/live" data-link><span class="live-dot"></span>Live</a>
+      </span>
+    </div>
+    <div class="deck-tabs" role="tablist">
+      <button type="button" role="tab" data-deck-tab="mine" class="${tab === 'mine' ? 'active' : ''}">My decks</button>
+      <button type="button" role="tab" data-deck-tab="official" class="${tab === 'official' ? 'active' : ''}">Official decks</button>
+    </div>
+    <div class="chips deck-filters" id="deck-filters"></div>
+    <div id="deck-zone" class="mt">${loadingHTML('your decks')}</div>
+    <div class="card mt coin-shop"><h2>Spend coins</h2>
+      <p class="small">Coins are earned by studying — never bought. Everything stays free.</p>
       <p class="btn-row">
-        <a class="btn btn-grad" href="/app/decks/create" data-link>Create from notes</a>
-        <a class="btn btn-ghost" href="/app/decks/import" data-link>Import a deck</a></p>
-      <div id="deck-list" class="mt"></div></div>`;
-  function drawDecks() {
-    const listEl = $('#deck-list');
-    if (!listEl) return;
-    listEl.innerHTML = d.decks.length ? d.decks.map((x, i) => {
-      const known = x.cards.filter(c => c.known === true).length;
-      return `<div class="swipe-wrap deck-wrap" data-index="${i}">
-        <div class="swipe-actions">
-          <a class="swipe-act act-done" href="/app/study?deck=${i}" data-link>Study</a>
-          <button type="button" class="swipe-act act-rename" data-rename-deck="${i}">Rename</button>
-          <button type="button" class="swipe-act act-del" data-del-deck="${i}">Delete</button>
-        </div>
-        <div class="row swipe-front"><span><strong style="color:var(--heading)">${esc(x.title)}</strong><br>
-          <span class="small">${x.cards.length} cards · ${known} known</span></span>
-          <span class="row-tools"><a class="btn btn-green btn-sm" href="/app/study?deck=${i}" data-link>Study round</a>
-          <a class="btn btn-ghost btn-sm" href="/app/study/flip?deck=${i}" data-link>Flip</a>
-          <button class="btn btn-ghost btn-sm" data-rename-deck="${i}">Rename</button>
-          <button class="btn btn-ghost btn-sm" data-del-deck="${i}">Delete</button>
-          <button type="button" class="mini-btn" data-move-deck="${i}:-1" aria-label="Move deck up" ${i === 0 ? 'disabled' : ''}>↑</button>
-          <button type="button" class="mini-btn" data-move-deck="${i}:1" aria-label="Move deck down" ${i === d.decks.length - 1 ? 'disabled' : ''}>↓</button>
-          <button type="button" class="mini-btn drag-handle" aria-label="Drag to reorder deck" title="Drag to reorder">⠿</button></span></div>
-      </div>`;
-    }).join('') : '<p class="small">No decks yet — create one from your notes, or import from Quizlet/Anki.</p>';
-    attachSwipes(listEl);
-    main.querySelectorAll('[data-rename-deck]').forEach(b => b.onclick = () => {
-      const deck = d.decks[Number(b.dataset.renameDeck)];
-      if (!deck) return;
-      const name = prompt('Rename deck', deck.title);
-      if (name && name.trim()) { deck.title = name.trim(); saveData(d); drawDecks(); toast('Deck renamed ✓', 'success'); }
+        <button type="button" class="btn btn-ghost btn-sm" id="buy-key">🔑 Key · 20 coins</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="buy-freeze">💙 Streak shield · 50 coins</button>
+      </p></div>
+    <button type="button" class="fab-create" id="fab-create" aria-label="Create a deck">+</button>`;
+  $('#fab-create').onclick = () => openCreateSheet(d);
+  $('#buy-key').onclick = () => {
+    if (d.coins < 20) { toast('Earn more coins by studying — 20 needed for a key.', null); return; }
+    d.coins -= 20; d.keys++; saveData(d);
+    $('#deck-coins').textContent = d.coins; $('#deck-keys').textContent = d.keys;
+    toast('🔑 Key added — hints unlocked.', 'success');
+  };
+  $('#buy-freeze').onclick = () => {
+    if (d.coins < 50) { toast('Earn more coins by studying — 50 needed for a shield.', null); return; }
+    if ((d.streakInfo.freezes || 0) >= 2) { toast('You already hold 2 shields — the max.', null); return; }
+    d.coins -= 50; d.streakInfo.freezes = (d.streakInfo.freezes || 0) + 1; saveData(d);
+    $('#deck-coins').textContent = d.coins;
+    toast('💙 Streak shield banked — a missed day is covered.', 'success');
+  };
+  main.querySelectorAll('[data-deck-tab]').forEach(b => b.onclick = () => {
+    tab = b.dataset.deckTab;
+    main.querySelectorAll('[data-deck-tab]').forEach(x =>
+      x.classList.toggle('active', x.dataset.deckTab === tab));
+    draw();
+  });
+  function animateCards(zone) {
+    if (rbHasGsap() && !reducedMotion())
+      gsap.from(zone.querySelectorAll('.deck-card'),
+        { y: 16, opacity: 0, duration: .4, stagger: .05, ease: 'power3.out', clearProps: 'transform,opacity' });
+  }
+  function drawFilters() {
+    const el = $('#deck-filters'); if (!el) return;
+    const subjects = ['All', ...new Set(chosen.map(c => c.subject))];
+    el.innerHTML = subjects.map(s =>
+      `<button type="button" class="chip ${s === subjectFilter ? 'active' : ''}" data-filter="${esc(s)}">${esc(s)}</button>`).join('');
+    el.querySelectorAll('[data-filter]').forEach(ch => ch.onclick = () => {
+      subjectFilter = ch.dataset.filter; drawFilters(); draw();
     });
-    main.querySelectorAll('[data-del-deck]').forEach(b => b.onclick = () => {
+  }
+  function ownDeckCard(x, i, archived) {
+    const known = x.cards.filter(c => c.known === true).length;
+    const pct = x.cards.length ? known / x.cards.length * 100 : 0;
+    const hue = deckHue(x.title);
+    return `<div class="deck-card" style="--hue:${hue}">
+      <span class="deck-edge"></span>
+      <span class="deck-meta"><strong>${esc(x.title)}</strong>
+        <span class="small">${x.cards.length} cards · ${known} known</span>
+        <span class="deck-actions">
+          <a class="btn btn-grad btn-sm" href="/app/study?deck=${i}" data-link>Study</a>
+          <a class="btn btn-ghost btn-sm" href="/app/study/flip?deck=${i}" data-link>Flip</a>
+          <button type="button" class="btn btn-ghost btn-sm" data-archive-deck="${i}">${archived ? 'Unarchive' : 'Archive'}</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-del-deck="${i}">Delete</button>
+        </span></span>
+      ${hexRingHTML(pct, hue)}</div>`;
+  }
+  function drawMine(zone) {
+    const archivedIds = new Set(d.archivedDecks || []);
+    const subjectDecks = chosen.filter(c =>
+      (subjectFilter === 'All' || c.subject === subjectFilter) &&
+      (showArchived ? archivedIds.has(courseKey(c)) : !archivedIds.has(courseKey(c))));
+    const own = d.decks.map((x, i) => ({ x, i })).filter(({ x }) =>
+      (subjectFilter === 'All' || x.title.toLowerCase().includes(subjectFilter.toLowerCase())) &&
+      (showArchived ? archivedIds.has(x.id) : !archivedIds.has(x.id)));
+    zone.innerHTML = `
+      <div id="subject-decks">${subjectDecks.map(c => {
+        const hue = deckHue(c.subject);
+        return `<div class="deck-card" style="--hue:${hue}" data-course-card="${esc(courseKey(c))}">
+          <span class="deck-edge"></span>
+          <span class="deck-meta"><strong>${esc(c.subject)}</strong>
+            <span class="small" data-card-count>${esc(c.level)} · ${esc(c.boardLabel)} · loading cards…</span>
+            <span class="deck-actions">
+              <a class="btn btn-grad btn-sm" href="/app/study?course=${encodeURIComponent(courseKey(c))}" data-link>Study</a>
+              <a class="btn btn-ghost btn-sm" href="/app/study/flip?course=${encodeURIComponent(courseKey(c))}" data-link>Flip</a>
+              <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Lessons</a>
+              <button type="button" class="btn btn-ghost btn-sm" data-archive-course="${esc(courseKey(c))}">${showArchived ? 'Unarchive' : 'Archive'}</button>
+            </span></span>
+          <span data-hex>${hexRingHTML(0, hue)}</span></div>`;
+      }).join('')}</div>
+      ${own.map(({ x, i }) => ownDeckCard(x, i, showArchived)).join('')}
+      ${!subjectDecks.length && !own.length
+        ? `<div class="card empty"><p>${showArchived ? 'Nothing archived.' :
+            'No decks here yet — tap + to create one from YouTube, notes, a lecture or a course.'}</p></div>` : ''}
+      <p class="center mt"><button type="button" class="btn btn-ghost" id="toggle-archived">
+        🗄️ ${showArchived ? 'Back to my decks' : 'View archived decks'}</button></p>
+      <p class="center"><a class="search-pill" href="/app/decks/course" data-link>🔍 Find official course decks</a></p>`;
+    animateCards(zone);
+    /* Fill real card counts + mastery per subject deck. */
+    subjectDecks.forEach(c => loadCourseData(c).then(({ core }) => {
+      const card = zone.querySelector(`[data-course-card="${CSS.escape(courseKey(c))}"]`);
+      if (!card) return;
+      const pool = seBuildItems(core);
+      const countEl = card.querySelector('[data-card-count]');
+      if (countEl) countEl.textContent =
+        `${c.level} · ${c.boardLabel} · ${pool.length} cards`;
+      const hex = card.querySelector('[data-hex]');
+      if (hex) hex.innerHTML = hexRingHTML(seMastery(d, c, pool), deckHue(c.subject));
+    }).catch(() => {}));
+    zone.querySelector('#toggle-archived').onclick = () => { showArchived = !showArchived; draw(); };
+    zone.querySelectorAll('[data-archive-course]').forEach(b => b.onclick = () => {
+      const k = b.dataset.archiveCourse;
+      d.archivedDecks = showArchived
+        ? d.archivedDecks.filter(x => x !== k) : [...new Set([...d.archivedDecks, k])];
+      saveData(d); draw();
+    });
+    zone.querySelectorAll('[data-archive-deck]').forEach(b => b.onclick = () => {
+      const deck = d.decks[Number(b.dataset.archiveDeck)]; if (!deck) return;
+      d.archivedDecks = showArchived
+        ? d.archivedDecks.filter(x => x !== deck.id) : [...new Set([...d.archivedDecks, deck.id])];
+      saveData(d); draw();
+    });
+    zone.querySelectorAll('[data-del-deck]').forEach(b => b.onclick = () => {
       const i = Number(b.dataset.delDeck);
-      collapseThen(b.closest('.deck-wrap'), () => {
+      collapseThen(b.closest('.deck-card'), () => {
         const removed = d.decks.splice(i, 1)[0];
-        saveData(d); drawDecks();
+        saveData(d); draw();
         toast('Deck deleted.', null, { actionLabel: 'Undo', duration: 6000, onAction: () => {
-          d.decks.splice(i, 0, removed); saveData(d); drawDecks();
+          d.decks.splice(i, 0, removed); saveData(d); draw();
         } });
       });
     });
-    main.querySelectorAll('[data-move-deck]').forEach(b => b.onclick = () => {
-      const [i, dir] = b.dataset.moveDeck.split(':').map(Number);
-      if (!d.decks[i + dir]) return;
-      [d.decks[i], d.decks[i + dir]] = [d.decks[i + dir], d.decks[i]];
-      saveData(d); drawDecks();
-    });
-    attachDragReorder(listEl, '.deck-wrap', '.drag-handle', order => {
-      if (order.length !== d.decks.length) { drawDecks(); return; }
-      d.decks = order.map(i => d.decks[i]);
-      saveData(d); drawDecks();
-    });
   }
-  mountCoursePicker($('#fc-picker'), d, course => {
-    $('#fc-subject').innerHTML = loadingHTML(course.subject + ' study');
-    loadCourseData(course).then(({ core }) => {
-      const el = $('#fc-subject'); if (!el) return;
-      const pool = seBuildItems(core);
-      const topics = core.topics.map(t => t.title);
-      let fcTopic = topics.includes(params.get('topic')) ? params.get('topic')
-        : (topics.includes(d.prefs.fcTopic) ? d.prefs.fcTopic : '');
-      const due = pool.filter(i => seIsDue(d, course, i));
-      const starredCount = pool.filter(i => seIsStarred(d, course, i)).length;
-      const ms = memoryStrength(d, course);
-      function drawHub() {
-        const tq = fcTopic ? '?topic=' + encodeURIComponent(fcTopic) : '';
-        el.innerHTML = `
-          <h2>${esc(courseLabel(course))}</h2>
-          <p class="small">Mastery ${seMastery(d, course, pool)}%${ms ? ' · Memory Strength ' + ms.pct + '%' : ''}${due.length ? ' · ' + due.length + ' due today' : ''}</p>
-          <label>Topic / unit</label>
-          <div class="chips" id="fc-topics">
-            <button type="button" class="chip ${!fcTopic ? 'active' : ''}" data-topic="">All topics</button>
-            ${topics.map(t => `<button type="button" class="chip ${t === fcTopic ? 'active' : ''}" data-topic="${esc(t)}">${esc(t)} · ${seMastery(d, course, pool.filter(i => i.topic === t))}%</button>`).join('')}
-          </div>
-          <div class="mode-grid mt">
-            <a class="mode-card primary" href="/app/study${tq}" data-link>
-              <strong>Study round</strong><span>10 mixed questions. Misses come back in the same round.</span></a>
-            <a class="mode-card" href="/app/study/flip${tq}" data-link>
-              <strong>Flip cards</strong><span>Classic flashcards, Know / Still-learning piles.</span></a>
-            ${due.length ? `<a class="mode-card" href="/app/study?due=1" data-link>
-              <strong>Due today (${due.length})</strong><span>Spaced review — the items your memory needs now.</span></a>` : ''}
-            <a class="mode-card" href="/app/study?starred=1${fcTopic ? '&topic=' + encodeURIComponent(fcTopic) : ''}" data-link>
-              <strong>★ Starred (${starredCount})</strong><span>Items you marked as tricky.</span></a>
-            <a class="mode-card" href="/app/quizzes/match${tq}" data-link>
-              <strong>Match</strong><span>Pair terms to meanings against the clock.</span></a>
-            <a class="mode-card" href="/app/quizzes/test${tq}" data-link>
-              <strong>Test mode</strong><span>Timed exam questions with marking points.</span></a>
-          </div>`;
-        el.querySelectorAll('[data-topic]').forEach(ch => ch.onclick = () => {
-          fcTopic = ch.dataset.topic;
-          setPref(d, 'fcTopic', fcTopic);
-          drawHub();
-        });
-      }
-      drawHub();
-    }).catch(() => { const el = $('#fc-subject'); if (el) el.innerHTML = errorHTML('study'); });
-  });
-  drawDecks();
+  function drawOfficial(zone) {
+    zone.innerHTML = `
+      <label for="official-search">Find official course decks</label>
+      <input id="official-search" placeholder="Search 203 courses — subject, level, board…" autocomplete="off">
+      <div id="official-list" class="mt"></div>`;
+    const list = zone.querySelector('#official-list');
+    function drawList(q) {
+      const needle = String(q || '').toLowerCase();
+      const hits = (catalog || []).filter(c =>
+        (subjectFilter === 'All' || c.subject === subjectFilter) &&
+        (!needle || (c.level + ' ' + c.subject + ' ' + c.boardLabel).toLowerCase().includes(needle))
+      ).slice(0, 40);
+      list.innerHTML = hits.length ? hits.map(c => {
+        const hue = deckHue(c.subject);
+        const added = (d.courses || []).some(x => courseKey(x) === courseKey(c));
+        return `<div class="deck-card" style="--hue:${hue}">
+          <span class="deck-edge"></span>
+          <span class="deck-meta"><strong>${esc(c.subject)}</strong>
+            <span class="small">${esc(c.level)} · ${esc(c.boardLabel)}${c.specCode ? ' · ' + esc(c.specCode) : ''}</span>
+            <span class="deck-actions">
+              <button type="button" class="btn ${added ? 'btn-ghost' : 'btn-green'} btn-sm"
+                data-add-course="${esc(courseKey(c))}" ${added ? 'disabled' : ''}>${added ? 'In my decks ✓' : 'Add deck'}</button>
+              <a class="btn btn-ghost btn-sm" href="/app/study?course=${encodeURIComponent(courseKey(c))}" data-link>Study</a>
+            </span></span>
+          ${hexRingHTML(0, hue)}</div>`;
+      }).join('') : '<p class="small">No official decks match — try a subject name.</p>';
+      animateCards(list);
+      list.querySelectorAll('[data-add-course]').forEach(b => b.onclick = () => {
+        const c = catalog.find(x => courseKey(x) === b.dataset.addCourse);
+        if (!c) return;
+        d.courses = d.courses || [];
+        if (!d.courses.some(x => courseKey(x) === courseKey(c)))
+          d.courses.push({ level: c.level, board: c.board, slug: c.slug });
+        d.course = { level: c.level, board: c.board, slug: c.slug };
+        d.archivedDecks = (d.archivedDecks || []).filter(k => k !== courseKey(c));
+        saveData(d);
+        chosen = chosenCourses(d, catalog);
+        drawFilters();
+        toast(c.subject + ' added to My decks.', 'success');
+        drawList(zone.querySelector('#official-search').value);
+      });
+    }
+    drawList('');
+    zone.querySelector('#official-search').oninput = e => drawList(e.target.value);
+  }
+  function draw() {
+    const zone = $('#deck-zone'); if (!zone) return;
+    if (!catalog) { zone.innerHTML = loadingHTML('your decks'); return; }
+    if (tab === 'official') drawOfficial(zone); else drawMine(zone);
+  }
+  loadCatalog().then(c => {
+    catalog = c;
+    chosen = chosenCourses(d, catalog);
+    drawFilters();
+    draw();
+  }).catch(() => { const z = $('#deck-zone'); if (z) z.innerHTML = errorHTML('decks'); });
 }
 
+/* ---------------- Create sheet + deck creation flows ----------------
+   Gizmo-style create options, ReviseAI design: bottom sheet springs
+   up, each option opens its own dedicated page. */
+function openCreateSheet(d) {
+  ensureData(d);
+  closeCreateSheet();
+  const wrap = document.createElement('div');
+  wrap.id = 'create-sheet-wrap';
+  const opts = [
+    ['▶️', 'YouTube', 'Paste a video link — captions become flashcards', '/app/decks/youtube'],
+    ['📝', 'Notes', 'Paste notes — AI makes the cards', '/app/decks/create'],
+    ['🎙️', 'Record lecture', 'Speak or type — transcript becomes cards', '/app/decks/record'],
+    ['🟦', 'Quizlet / Anki', 'Import an exported deck', '/app/decks/import'],
+    ['🗂️', 'Deck', 'Build a deck card by card', '/app/decks/manual'],
+    ['🎓', 'Course', 'Add an official course deck', '/app/decks/course']
+  ];
+  wrap.innerHTML = `<div class="sheet-backdrop" id="create-backdrop"></div>
+    <div class="create-sheet" role="dialog" aria-modal="true" aria-label="Create">
+      <div class="sheet-grab" aria-hidden="true"></div>
+      <h2>What shall we study?</h2>
+      ${opts.map(o => `<a class="create-opt" href="${o[3]}" data-link>
+        <span class="create-ico" aria-hidden="true">${o[0]}</span>
+        <span><strong>${o[1]}</strong><span class="small">${o[2]}</span></span>
+        <span class="unit-go" aria-hidden="true">›</span></a>`).join('')}
+      <p class="btn-row mt"><button type="button" class="btn btn-ghost" id="create-close">Close</button></p>
+    </div>`;
+  document.body.appendChild(wrap);
+  const sheet = wrap.querySelector('.create-sheet');
+  if (rbHasGsap() && !reducedMotion()) {
+    gsap.from(sheet, { y: 420, duration: .55, ease: 'back.out(1.4)', clearProps: 'transform' });
+    gsap.from(wrap.querySelectorAll('.create-opt'),
+      { y: 18, opacity: 0, duration: .4, stagger: .05, delay: .08, ease: 'power3.out', clearProps: 'transform,opacity' });
+  }
+  wrap.querySelector('#create-backdrop').onclick = closeCreateSheet;
+  wrap.querySelector('#create-close').onclick = closeCreateSheet;
+  wrap.querySelectorAll('a').forEach(a => a.onclick = closeCreateSheet);
+  attachSheetDrag(sheet, closeCreateSheet);
+}
+function closeCreateSheet() {
+  const w = document.getElementById('create-sheet-wrap');
+  if (w) w.remove();
+}
+async function generateCardsFromText(text) {
+  try {
+    const r = await fetch('/api/tutor', { method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'flashcards', message: String(text).slice(0, 20000), context: { course: '' } }) });
+    const j = await r.json().catch(() => null);
+    if (r.ok && j && Array.isArray(j.cards) && j.cards.length)
+      return { cards: j.cards.map(c => ({ q: String(c.q), a: String(c.a), known: null })), ai: true };
+  } catch (e) { /* local rules below */ }
+  return { cards: cardsFromNotes(text), ai: false };
+}
+function mountCardPreview(zone, d, cards, aiUsed, defaultTitle) {
+  function draw() {
+    if (!cards.length) { zone.innerHTML = '<p class="small">No cards left — generate again.</p>'; return; }
+    zone.innerHTML = `<h2>Preview — ${cards.length} cards${aiUsed ? ' (AI)' : ''}</h2>
+      <p class="small">Remove anything wrong, then save. The deck joins the same Study engine as your subjects.</p>
+      ${deckPreviewHTML(cards.slice(0, 60))}
+      <label for="save-deck-title">Deck title</label>
+      <input id="save-deck-title" value="${esc(defaultTitle || '')}">
+      <p class="btn-row mt sticky-actions"><button class="btn btn-grad btn-lg" id="save-deck-btn">Save deck</button></p>`;
+    wireDeckPreview(zone, cards, draw);
+    if (rbHasGsap() && !reducedMotion())
+      gsap.from(zone.querySelectorAll('.preview-row'),
+        { y: 12, opacity: 0, duration: .35, stagger: .03, ease: 'power3.out', clearProps: 'transform,opacity' });
+    zone.querySelector('#save-deck-btn').onclick = () => {
+      const title = zone.querySelector('#save-deck-title').value.trim() || 'My deck';
+      d.decks.unshift({ id: 'd' + Date.now(), title, cards: cards.slice() });
+      saveData(d);
+      toast('Deck saved with ' + cards.length + ' cards.', 'success');
+      go('/app/flashcards');
+    };
+  }
+  draw();
+}
+function viewDeckYouTube(main, d) {
+  ensureData(d);
+  main.innerHTML = screenHead('/app/flashcards', 'Decks', 'YouTube → flashcards',
+    'Paste a video link. If the video has captions, we turn them into flashcards.') + `
+    <div class="card start-card">
+      <form id="yt-form" novalidate>
+        <label for="yt-url">YouTube link</label>
+        <input id="yt-url" placeholder="https://www.youtube.com/watch?v=…" inputmode="url">
+        <p class="field-msg" id="err-yt" role="alert"></p>
+        <p class="btn-row mt sticky-actions"><button class="btn btn-grad btn-lg" type="submit">Make flashcards</button></p>
+        <p class="small">Works when the video has captions (most educational videos do, including auto-captions). No captions = no transcript — we will say so honestly instead of inventing cards.</p>
+      </form>
+      <div id="yt-preview" class="mt"></div>
+    </div>`;
+  $('#yt-form').onsubmit = async e => {
+    e.preventDefault();
+    const url = $('#yt-url').value.trim();
+    const err = $('#err-yt');
+    if (!/youtube\.com|youtu\.be/.test(url)) { err.textContent = 'Paste a YouTube link first.'; return; }
+    err.textContent = '';
+    const btn = e.target.querySelector('button[type="submit"]');
+    btnBusy(btn, 'Fetching captions…');
+    let data = null;
+    try {
+      const r = await fetch('/api/youtube', { method: 'POST',
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) });
+      data = await r.json().catch(() => null);
+      if (!r.ok || !data || !data.transcript) {
+        err.textContent = (data && data.error) ||
+          'Could not get captions for that video. Try another video, or paste notes instead.';
+        btnReset(btn); return;
+      }
+    } catch (e2) {
+      err.textContent = 'Could not reach the caption service — check your connection and try again.';
+      btnReset(btn); return;
+    }
+    btnBusy(btn, 'Making cards…');
+    const { cards, ai } = await generateCardsFromText(data.transcript);
+    btnReset(btn);
+    if (!cards.length) { err.textContent = 'Captions found, but no clear facts to card. Try a more factual video.'; return; }
+    mountCardPreview($('#yt-preview'), d, cards, ai, data.title || 'YouTube deck');
+    $('#yt-preview').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
+  };
+}
+function viewDeckRecord(main, d) {
+  ensureData(d);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  main.innerHTML = screenHead('/app/flashcards', 'Decks', 'Record lecture',
+    'Speak and watch it transcribe, or type/paste the transcript — then make cards.') + `
+    <div class="card start-card">
+      <p class="btn-row">
+        <button type="button" class="btn btn-grad" id="rec-toggle" ${SR ? '' : 'disabled'}>
+          🎙️ ${SR ? 'Start recording' : 'Speech not supported here'}</button>
+        <label class="btn btn-ghost" for="rec-audio">Upload audio note</label>
+        <input id="rec-audio" type="file" accept="audio/*" hidden>
+      </p>
+      <p class="small" id="rec-status">${SR
+        ? 'Live transcription uses your browser speech engine — best in Chrome. Check the transcript before making cards.'
+        : 'This browser has no live speech transcription. Record on your phone voice app, then type or paste the key points below — or upload the audio to listen back while you type.'}</p>
+      <div id="rec-player"></div>
+      <label for="rec-text">Transcript</label>
+      <textarea id="rec-text" style="min-height:180px" placeholder="Your lecture transcript appears here…"></textarea>
+      <p class="field-msg" id="err-rec" role="alert"></p>
+      <p class="btn-row mt sticky-actions"><button type="button" class="btn btn-grad btn-lg" id="rec-make">Make flashcards</button></p>
+      <div id="rec-preview" class="mt"></div>
+    </div>`;
+  let recog = null, recording = false;
+  const toggle = $('#rec-toggle');
+  if (SR && toggle) toggle.onclick = () => {
+    if (recording) { try { recog.stop(); } catch (e) {} return; }
+    recog = new SR();
+    recog.lang = 'en-GB'; recog.continuous = true; recog.interimResults = true;
+    let finalText = $('#rec-text').value;
+    recog.onresult = ev => {
+      let interim = '';
+      for (const res of ev.results) {
+        if (res.isFinal) finalText += (finalText && !/\s$/.test(finalText) ? ' ' : '') + res[0].transcript;
+        else interim += res[0].transcript;
+      }
+      $('#rec-text').value = finalText + (interim ? ' ' + interim : '');
+    };
+    recog.onend = () => { recording = false; toggle.textContent = '🎙️ Start recording';
+      $('#rec-status').textContent = 'Recording stopped — tidy the transcript, then make cards.'; };
+    recog.onerror = ev => { recording = false; toggle.textContent = '🎙️ Start recording';
+      $('#rec-status').textContent = 'Speech stopped (' + (ev.error || 'error') +
+        '). Check microphone permission, or type the transcript.'; };
+    try { recog.start(); recording = true; toggle.textContent = '⏹ Stop recording';
+      $('#rec-status').textContent = 'Listening… speak clearly, one idea at a time.'; }
+    catch (e) { $('#rec-status').textContent = 'Could not start the microphone.'; }
+  };
+  $('#rec-audio').onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    $('#rec-player').innerHTML =
+      `<p class="small">Audio note: ${esc(f.name)} — listen back and type the key points (we do not fake a transcript).</p>
+       <audio controls src="${URL.createObjectURL(f)}" style="width:100%"></audio>`;
+  };
+  $('#rec-make').onclick = async () => {
+    const text = $('#rec-text').value.trim();
+    if (text.length < 40) { $('#err-rec').textContent = 'Add a bit more transcript first — a few sentences minimum.'; return; }
+    $('#err-rec').textContent = '';
+    const btn = $('#rec-make'); btnBusy(btn, 'Making cards…');
+    const { cards, ai } = await generateCardsFromText(text);
+    btnReset(btn);
+    if (!cards.length) { $('#err-rec').textContent = 'No clear facts found — add one fact per line and try again.'; return; }
+    mountCardPreview($('#rec-preview'), d, cards, ai, 'Lecture deck');
+    $('#rec-preview').scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth' });
+  };
+}
+function viewDeckManual(main, d) {
+  ensureData(d);
+  let rows = [{ q: '', a: '' }, { q: '', a: '' }, { q: '', a: '' }];
+  main.innerHTML = screenHead('/app/flashcards', 'Decks', 'Build a deck',
+    'Write your own cards, one question and answer at a time.') + `
+    <div class="card start-card">
+      <label for="man-title">Deck title</label>
+      <input id="man-title" placeholder="e.g. Chemistry — Ionic bonding">
+      <div id="man-rows" class="mt"></div>
+      <p class="btn-row mt"><button type="button" class="btn btn-ghost" id="man-add">+ Add card</button></p>
+      <p class="field-msg" id="err-man" role="alert"></p>
+      <p class="btn-row mt sticky-actions"><button type="button" class="btn btn-grad btn-lg" id="man-save">Save deck</button></p>
+    </div>`;
+  function draw() {
+    $('#man-rows').innerHTML = rows.map((r, i) => `
+      <div class="manual-row">
+        <input data-man-q="${i}" placeholder="Question ${i + 1}" value="${esc(r.q)}">
+        <input data-man-a="${i}" placeholder="Answer" value="${esc(r.a)}">
+        <button type="button" class="mini-btn" data-man-del="${i}" aria-label="Remove card ${i + 1}">✕</button>
+      </div>`).join('');
+    main.querySelectorAll('[data-man-q]').forEach(inp =>
+      inp.oninput = () => { rows[Number(inp.dataset.manQ)].q = inp.value; });
+    main.querySelectorAll('[data-man-a]').forEach(inp =>
+      inp.oninput = () => { rows[Number(inp.dataset.manA)].a = inp.value; });
+    main.querySelectorAll('[data-man-del]').forEach(b => b.onclick = () => {
+      rows.splice(Number(b.dataset.manDel), 1); if (!rows.length) rows.push({ q: '', a: '' }); draw();
+    });
+    if (rbHasGsap() && !reducedMotion())
+      gsap.from('#man-rows .manual-row:last-child',
+        { y: 10, opacity: 0, duration: .3, ease: 'back.out(1.8)', clearProps: 'transform,opacity' });
+  }
+  draw();
+  $('#man-add').onclick = () => { rows.push({ q: '', a: '' }); draw(); };
+  $('#man-save').onclick = () => {
+    const title = $('#man-title').value.trim();
+    const cards = rows.filter(r => r.q.trim() && r.a.trim())
+      .map(r => ({ q: r.q.trim(), a: r.a.trim(), known: null }));
+    if (!title) { $('#err-man').textContent = 'Give the deck a title.'; return; }
+    if (!cards.length) { $('#err-man').textContent = 'Write at least one full card.'; return; }
+    d.decks.unshift({ id: 'd' + Date.now(), title, cards });
+    saveData(d);
+    toast('Deck saved with ' + cards.length + ' cards.', 'success');
+    go('/app/flashcards');
+  };
+}
+function viewDeckCourse(main, d) {
+  ensureData(d);
+  main.innerHTML = screenHead('/app/flashcards', 'Decks', 'Official course decks',
+    '203 spec-matched courses. Add one and it joins your decks and Today plan.') + `
+    <div class="card start-card">
+      <label for="course-search">Find official course decks</label>
+      <input id="course-search" placeholder="Search subject, level or board…" autocomplete="off">
+      <div id="course-list" class="mt">${loadingHTML('courses')}</div>
+    </div>`;
+  loadCatalog().then(catalog => {
+    const list = $('#course-list'); if (!list) return;
+    function draw(q) {
+      const needle = String(q || '').toLowerCase();
+      const hits = catalog.filter(c => !needle ||
+        (c.level + ' ' + c.subject + ' ' + c.boardLabel).toLowerCase().includes(needle)).slice(0, 40);
+      list.innerHTML = hits.length ? hits.map(c => {
+        const added = (d.courses || []).some(x => courseKey(x) === courseKey(c));
+        return `<div class="row"><span><strong style="color:var(--heading)">${esc(c.subject)}</strong><br>
+          <span class="small">${esc(c.level)} · ${esc(c.boardLabel)}${c.specCode ? ' · ' + esc(c.specCode) : ''}</span></span>
+          <span class="row-tools">
+            <button type="button" class="btn ${added ? 'btn-ghost' : 'btn-green'} btn-sm"
+              data-add-course="${esc(courseKey(c))}" ${added ? 'disabled' : ''}>${added ? 'Added ✓' : 'Add deck'}</button>
+            <a class="btn btn-ghost btn-sm" href="/app/study?course=${encodeURIComponent(courseKey(c))}" data-link>Study</a>
+          </span></div>`;
+      }).join('') : '<p class="small">No courses match — try a subject name.</p>';
+      list.querySelectorAll('[data-add-course]').forEach(b => b.onclick = () => {
+        const c = catalog.find(x => courseKey(x) === b.dataset.addCourse);
+        if (!c) return;
+        d.courses = d.courses || [];
+        if (!d.courses.some(x => courseKey(x) === courseKey(c)))
+          d.courses.push({ level: c.level, board: c.board, slug: c.slug });
+        d.course = { level: c.level, board: c.board, slug: c.slug };
+        d.archivedDecks = (d.archivedDecks || []).filter(k => k !== courseKey(c));
+        saveData(d);
+        toast(c.subject + ' added to your decks.', 'success');
+        draw($('#course-search').value);
+      });
+      if (rbHasGsap() && !reducedMotion())
+        gsap.from(list.querySelectorAll('.row'),
+          { y: 10, opacity: 0, duration: .3, stagger: .02, ease: 'power3.out', clearProps: 'transform,opacity' });
+    }
+    draw('');
+    $('#course-search').oninput = e => draw(e.target.value);
+  }).catch(() => { const l = $('#course-list'); if (l) l.innerHTML = errorHTML('courses'); });
+}
+
+/* ---------------- Live (honest lite) ----------------
+   No realtime backend yet, so Live is: a shareable room code, the
+   real leaderboard, your friends list, and a group-round timer.
+   It never invents other students or fake presence. */
+function viewLive(main, u, d) {
+  ensureData(d);
+  const room = d.liveRoom;
+  main.innerHTML = `
+    ${head('Live study room', 'Study at the same time as friends: share the room code, start the group timer, climb the real leaderboard.')}
+    <div class="card">
+      <h2>${room ? 'Room ' + esc(room.code) : 'Start or join a room'}</h2>
+      ${room ? `<p class="small">Share this code with friends so you study together. Live sync is lite for now — scores come from the real leaderboard, nobody is faked.</p>
+        <p class="btn-row"><button type="button" class="btn btn-green" id="live-share">Share room code</button>
+        <button type="button" class="btn btn-ghost" id="live-leave">Leave room</button></p>`
+      : `<p class="btn-row"><button type="button" class="btn btn-grad" id="live-create">Create room</button></p>
+        <form id="live-join-form"><label for="live-code">Join with a code</label>
+        <input id="live-code" placeholder="e.g. K7PX2" maxlength="8" style="text-transform:uppercase">
+        <p class="btn-row mt"><button class="btn btn-green" type="submit">Join room</button></p></form>`}
+    </div>
+    <div class="card mt"><h2>Group round</h2>
+      <p class="small">Everyone starts together: 10-minute focused round, then compare XP.</p>
+      <p class="live-timer" id="live-timer">10:00</p>
+      <p class="btn-row"><button type="button" class="btn btn-grad btn-lg" id="live-start">Start group round</button>
+      <a class="btn btn-ghost" href="/app/study" data-link>Study now</a></p>
+    </div>
+    <div class="card mt"><h2>Leaderboard</h2><div id="live-board">${loadingHTML('leaderboard')}</div>
+      <p class="small mt" id="live-board-note"></p>
+      ${d.friends.length ? `<h3 class="mt">Your friends</h3>${d.friends.map(f =>
+        `<div class="row"><span>${esc(f)}</span><span class="badge">Invite with room code</span></div>`).join('')}`
+      : '<p class="small mt">No friends added yet — add them in Friends, then share your room code.</p>'}
+    </div>`;
+  const create = $('#live-create');
+  if (create) create.onclick = () => {
+    const code = Array.from({ length: 5 },
+      () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 31)]).join('');
+    d.liveRoom = { code, joinedAt: Date.now() };
+    saveData(d);
+    toast('Room ' + code + ' created — share the code.', 'success');
+    viewLive(main, u, d);
+  };
+  const joinForm = $('#live-join-form');
+  if (joinForm) joinForm.onsubmit = e => {
+    e.preventDefault();
+    const code = $('#live-code').value.trim().toUpperCase();
+    if (code.length < 4) { toast('Enter the room code your friend shared.', 'error'); return; }
+    d.liveRoom = { code, joinedAt: Date.now() };
+    saveData(d);
+    toast('Joined room ' + code + '.', 'success');
+    viewLive(main, u, d);
+  };
+  const share = $('#live-share');
+  if (share) share.onclick = async () => {
+    const text = 'Join my ReviseAI live study room — code ' + d.liveRoom.code +
+      ' at https://reviseaii.co.uk/app/live (free)';
+    try {
+      if (navigator.share) { await navigator.share({ title: 'ReviseAI Live', text }); return; }
+      throw new Error('no share');
+    } catch (e) {
+      try { await navigator.clipboard.writeText(text); toast('Room invite copied.', 'success'); }
+      catch (e2) { toast(text, null); }
+    }
+  };
+  const leave = $('#live-leave');
+  if (leave) leave.onclick = () => { d.liveRoom = null; saveData(d); viewLive(main, u, d); };
+  let timer = null;
+  $('#live-start').onclick = () => {
+    let left = 600;
+    const el = $('#live-timer');
+    clearInterval(timer);
+    toast('Group round started — 10 minutes, go!', 'success');
+    timer = setInterval(() => {
+      left--;
+      if (!document.body.contains(el)) { clearInterval(timer); return; }
+      el.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+      if (left <= 0) { clearInterval(timer); el.textContent = 'Done 🎉';
+        toast('Group round finished — check the leaderboard.', 'success'); }
+    }, 1000);
+  };
+  const board = rows => `<table><thead><tr><th>#</th><th>Student</th><th>XP</th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr class="${r[2] ? 'me' : ''}"><td>${i + 1}</td>
+      <td>${esc(r[0])}${r[2] ? ' (you)' : ''}</td><td>${r[1]}</td></tr>`).join('')}</tbody></table>`;
+  const el = $('#live-board');
+  if (backendOn()) {
+    Backend.leaderboard(20).then(rows => {
+      if (!el || !document.body.contains(el)) return;
+      const me = Backend.user();
+      const real = (rows || []).map(r => [r.display_name, r.xp, !!(me && r.id === me.id)]);
+      if (!real.some(r => r[2])) real.push([u.name, d.xp, true]);
+      real.sort((a, b) => b[1] - a[1]);
+      el.innerHTML = board(real);
+      $('#live-board-note').textContent = real.length > 1
+        ? 'Real students, ranked by XP.'
+        : 'Just you so far — invite friends with your room code.';
+    }).catch(() => { if (el) el.innerHTML = board([[u.name, d.xp, true]]); });
+  } else if (el) {
+    el.innerHTML = board([[u.name, d.xp, true]]);
+    $('#live-board-note').textContent = 'Demo mode on this device: only your own XP shows.';
+  }
+}
 
 /* ---------------- Learn: units -> unit page -> lesson page ---------------- */
 function learnDoneKey(course, st) { return course.level + ':' + course.slug + ':' + st.title; }
@@ -5026,6 +5589,10 @@ function ensureData(d) {
   d.lessonProgress = d.lessonProgress || {};
   d.reminders = d.reminders || null;      // {time, enabled, lastNotified}
   if (!('diagnostic' in d)) d.diagnostic = null;
+  if (typeof d.keys !== 'number') d.keys = 8;      // hint tokens, start 8
+  if (typeof d.coins !== 'number') d.coins = 0;    // earned studying, never bought
+  d.archivedDecks = d.archivedDecks || [];
+  if (!('liveRoom' in d)) d.liveRoom = null;
   return d;
 }
 const itemId = s => { let h = 5381; s = String(s); for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };

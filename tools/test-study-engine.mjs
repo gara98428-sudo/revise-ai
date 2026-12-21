@@ -280,7 +280,7 @@ await ok('topic round stays on topic when pool allows', () => {
 
 await ok('study/learn/quizzes/tutor hubs render as menus', async () => {
   for (const [pathName, needle] of [
-    ['/app/flashcards', /Study round/],
+    ['/app/flashcards', /Decks[\s\S]*My decks[\s\S]*Official decks/],
     ['/app/learn', /Unit 1: Exploring Business/],
     ['/app/quizzes', /Study round/],
     ['/app/tutor', /AI Tutor|Quiz me/]
@@ -304,6 +304,11 @@ await ok('dedicated session screens render (own page, back header)', async () =>
     ['/app/coursework/unit', '?unit=1', /Criteria checklist/],
     ['/app/decks/create', '', /Create from notes/],
     ['/app/decks/import', '', /Import a deck/],
+    ['/app/decks/youtube', '', /YouTube/],
+    ['/app/decks/record', '', /Record lecture/],
+    ['/app/decks/manual', '', /Build a deck/],
+    ['/app/decks/course', '', /Official course decks/],
+    ['/app/live', '', /Live study room/],
     ['/app/account', '', /My account/],
     ['/app/planner', '', /Exam Ready/]
   ]) {
@@ -512,6 +517,36 @@ await ok('PWA: manifest, icons, service worker, install UX wired', () => {
   assert.match(app, /pwa-offline|You are offline/);
   const headers = fs.readFileSync(path.join(root, '_headers'), 'utf8');
   assert.match(headers, /\/sw\.js[\s\S]*must-revalidate/);
+});
+
+await ok('Gizmo features: HUD, decks, create sheet, live, coins/keys', async () => {
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
+  for (const needle of [/se-hud/, /se-progress-dot/, /se-topic-select/, /Ask a friend/,
+      /navigator\.share/, /Ask AI friend/, /keys: 8/, /d\.keys\+\+/,
+      /Hearts refilled free/, /My decks/, /Official decks/, /hexRingHTML/,
+      /View archived decks/, /fab-create/, /openCreateSheet/, /What shall we study/,
+      /viewDeckYouTube/, /viewDeckRecord/, /SpeechRecognition/, /viewDeckManual/,
+      /viewDeckCourse/, /viewLive/, /liveRoom/, /Spend coins/, /buy-key/, /buy-freeze/])
+    assert.match(app, needle, String(needle));
+  for (const needle of [/\.se-options\{display:grid/, /\.se-pills\{display:grid/,
+      /\.deck-card/, /\.hex-ring/, /\.fab-create\{position:fixed/, /\.create-sheet/,
+      /livePulse/])
+    assert.match(css, needle, String(needle));
+  assert.ok(!/Set Tasks/.test(app), 'Set Tasks must stay removed');
+});
+
+await ok('youtube caption parsing + id extraction', async () => {
+  const yt = await import(path.join(root, 'functions/api/youtube.js'));
+  assert.equal(yt.videoIdFromUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(yt.videoIdFromUrl('https://youtu.be/dQw4w9WgXcQ?t=3'), 'dQw4w9WgXcQ');
+  assert.equal(yt.videoIdFromUrl('https://example.com/nope'), null);
+  assert.equal(
+    yt.parseCaptionXml('<transcript><text start="0">Ionic &amp; covalent</text><text>bonding</text></transcript>'),
+    'Ionic & covalent bonding');
+  assert.equal(
+    yt.parseCaptionJson3({ events: [{ segs: [{ utf8: 'Hello ' }, { utf8: 'world' }] }] }),
+    'Hello world');
 });
 
 console.log('\n' + passed + ' study-engine tests passed');
