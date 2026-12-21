@@ -453,6 +453,7 @@ function rbEnhance(root){
     animateCount(el,Number(el.dataset.rbNum)||0,el.dataset.rbSuffix||'');
   });
   rbMountPills(root);
+  if(typeof rbLibEnhance==='function') rbLibEnhance(root);
   if(typeof fxSessionContent==='function') fxSessionContent(root);
 }
 /* FLIP-gliding active pill for bottom nav + sidebar */
@@ -556,7 +557,7 @@ function rbSetRing(wrap,pct){
     animateCount(label,pct,'%'); }
 }
 function rbRingHTML(pct,label){
-  return `<div class="rb-ring-wrap" data-rb-ring="${pct||0}" role="img" aria-label="${esc(label||'Progress')} ${pct||0} percent">
+  return `<div class="rb-ring-wrap rb-uiarc-donut" data-rb-ring="${pct||0}" role="img" aria-label="${esc(label||'Progress')} ${pct||0} percent">
     <svg class="rb-ring" viewBox="0 0 84 84" aria-hidden="true">
       <circle class="rb-ring-bg" cx="42" cy="42" r="34"/>
       <circle class="rb-ring-fg" cx="42" cy="42" r="34"/>
@@ -615,9 +616,130 @@ function rbFaqFX(root){
     });
   });
 }
+
+/* ===== 10-library pattern ports (own vanilla code; no external code) =====
+   MotionSites=hero depth/timing · HorizonX=liquid-glass chrome/motion-kit
+   Libraries.dev=border-beam + thinking-orb · Bencho=physical micro-interactions
+   BoardUI=dashboard tokens/stat cards · beUI=morphing icons/animated tabs+accordion
+   Transitions.dev=t-* CSS transitions · UIArc=calm tokens/gliding groups/donut morph
+   Kobra=Cmd-K search/toast swipe/streaming/morph icons · EvilCharts=designed SVG charts */
+let rbLibCmdKBound=false;
+function rbLibGlide(container){
+  /* UIArc gliding button-group + beUI animated tabs: one pill slides under
+     the active item (demo tabs, tutor mode, topic/subject chip filters). */
+  if(!container||container.dataset.rbLibGlide) return;
+  const items=()=>[...container.querySelectorAll(':scope > button, :scope > a')];
+  if(items().length<2) return;
+  container.dataset.rbLibGlide='1'; container.classList.add('rb-lib-glide-wrap');
+  const pill=document.createElement('span'); pill.className='rb-lib-glide'; pill.setAttribute('aria-hidden','true');
+  container.insertBefore(pill,container.firstChild);
+  const place=()=>{
+    const active=container.querySelector(':scope > .active, :scope > [aria-selected="true"]');
+    if(!active||!container.isConnected){ pill.style.opacity='0'; return; }
+    pill.style.opacity='1';
+    pill.style.width=active.offsetWidth+'px'; pill.style.height=active.offsetHeight+'px';
+    pill.style.transform='translate('+active.offsetLeft+'px,'+active.offsetTop+'px)';
+  };
+  container.addEventListener('click',()=>requestAnimationFrame(()=>setTimeout(place,0)));
+  requestAnimationFrame(place); setTimeout(place,350);
+  if(window.ResizeObserver) new ResizeObserver(place).observe(container);
+}
+function rbLibHeroParallax(root){
+  /* MotionSites: layered depth — aurora (back) > mascot > flashcard (front),
+     desktop pointer only, transform-only, exact small travel. */
+  const hero=root.querySelector?root.querySelector('.rb-motionsites-hero'):null;
+  if(!hero||hero.dataset.rbLibHero||!rbHoverOK()) return;
+  hero.dataset.rbLibHero='1';
+  hero.addEventListener('pointermove',e=>{
+    const r=hero.getBoundingClientRect();
+    const x=(e.clientX-r.left)/r.width-.5, y=(e.clientY-r.top)/r.height-.5;
+    hero.style.setProperty('--rb-hero-x',(x*14).toFixed(1)+'px');
+    hero.style.setProperty('--rb-hero-y',(y*10).toFixed(1)+'px');
+    hero.style.setProperty('--rb-hero-x2',(x*-8).toFixed(1)+'px');
+  });
+  hero.addEventListener('pointerleave',()=>{
+    hero.style.setProperty('--rb-hero-x','0px'); hero.style.setProperty('--rb-hero-y','0px');
+    hero.style.setProperty('--rb-hero-x2','0px');
+  });
+}
+function rbLibStreamHTML(el,html){
+  /* Kobra streaming text: words fade in throttled; structure/links kept.
+     Reduced motion / long answers render instantly and fully. */
+  el.innerHTML=html;
+  if(reducedMotion()) return;
+  const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+  const nodes=[]; let total=0;
+  while(walker.nextNode()){ const n=walker.currentNode;
+    if(n.parentElement&&n.parentElement.closest('.se-cites,.badge')) continue;
+    const words=n.textContent.split(/(\s+)/).filter(Boolean);
+    total+=words.length; nodes.push([n,words]); }
+  if(total>420) return;
+  let i=0;
+  nodes.forEach(([n,words])=>{
+    const frag=document.createDocumentFragment();
+    words.forEach(w=>{
+      if(/^\s+$/.test(w)){ frag.appendChild(document.createTextNode(w)); return; }
+      const sp=document.createElement('span'); sp.className='rb-stream-word';
+      sp.style.animationDelay=Math.min(900,(i++)*14)+'ms'; sp.textContent=w;
+      frag.appendChild(sp);
+    });
+    n.replaceWith(frag);
+  });
+}
+function rbLibFling(cardEl,dir){
+  /* Bencho fling-out on grade (WAAPI, interruptible, transform only). */
+  if(!cardEl||reducedMotion()||!cardEl.animate){ if(cardEl) cardEl.style.transform=''; return; }
+  cardEl.animate([
+    {transform:cardEl.style.transform||'none',opacity:1},
+    {transform:'translateX('+(dir*130)+'%) rotate('+(dir*10)+'deg)',opacity:.15}
+  ],{duration:190,easing:'cubic-bezier(.32,.72,0,1)',fill:'forwards'});
+}
+function rbLibSpringBack(cardEl,dx){
+  /* Bencho spring physics: overshoot settle back to rest. */
+  if(!cardEl) return;
+  const from=cardEl.style.transform; cardEl.style.transform='';
+  if(reducedMotion()||!cardEl.animate||!dx) return;
+  cardEl.animate([
+    {transform:from},
+    {transform:'translateX('+(-dx*.12)+'px) rotate('+(-dx/140)+'deg)',offset:.55},
+    {transform:'translateX('+(dx*.04)+'px)',offset:.78},
+    {transform:'none'}
+  ],{duration:380,easing:'cubic-bezier(.34,1.4,.64,1)'});
+}
+function rbLibEnhance(root){
+  if(!root||!root.querySelectorAll) return;
+  /* HorizonX liquid-glass chrome + Kobra morphing nav icons */
+  root.querySelectorAll('.nav,.bottom-nav,.side,.app-top,.search-results,.more-sheet')
+    .forEach(el=>el.classList.add('rb-liquid-glass'));
+  root.querySelectorAll('.bottom-nav a span,.bottom-nav button span,.side nav a span')
+    .forEach(el=>el.classList.add('rb-morph-icon'));
+  /* Libraries.dev border-beam: exactly ONE key card per view */
+  const beam=root.querySelector('.rb-demo')||root.querySelector('.continue-card');
+  if(beam&&!root.querySelector('.rb-border-beam')) beam.classList.add('rb-border-beam');
+  /* BoardUI stat/chart cards + EvilCharts */
+  root.querySelectorAll('.stat,.rb-dash-progress,.rb-progress-card')
+    .forEach(el=>el.classList.add('rb-board-card'));
+  /* UIArc/beUI gliding groups */
+  root.querySelectorAll('.rb-demo-tabs,.chips').forEach(rbLibGlide);
+  rbLibHeroParallax(root);
+  /* Kobra command-menu search: Cmd/Ctrl-K opens course search */
+  if(!rbLibCmdKBound){
+    rbLibCmdKBound=true;
+    document.addEventListener('keydown',e=>{
+      if(!(e.metaKey||e.ctrlKey)||e.key.toLowerCase()!=='k') return;
+      const btn=document.querySelector('#search-toggle'), box=document.querySelector('#search-box'),
+            input=document.querySelector('#search-input');
+      if(!btn||!box||!input) return; /* landing/auth: leave browser shortcut alone */
+      e.preventDefault();
+      if(!box.classList.contains('open')) btn.click(); else input.focus();
+      box.classList.add('rb-command-menu');
+    });
+  }
+}
+
 /* Landing: GSAP hero timeline + ScrollTrigger reveals/parallax + Lenis */
 function rbLandingFX(){
-  rbDemoTabs(app); rbFaqFX(app);
+  rbDemoTabs(app); rbFaqFX(app); rbLibEnhance(app);
   app.querySelectorAll('[data-rb-ring]').forEach(r=>rbSetRing(r,Number(r.dataset.rbRing)||0));
   if(reducedMotion()) return;
   rbStartLenis();
@@ -736,7 +858,7 @@ function fxSessionContent(root){
 /* Dashboard spotlight + tilt (desktop pointer only) */
 function fxSpotlight(root){
   const card=root.querySelector?root.querySelector('.continue-card'):null;
-  if(!card||card.dataset.fxSpot||reducedMotion()) return;
+  if(!card||card.dataset.fxSpot||reducedMotion()||card.classList.contains('rb-border-beam')) return; /* Libraries.dev: never two effects on one element */
   if(!window.matchMedia||!window.matchMedia('(hover:hover) and (pointer:fine)').matches) return;
   card.dataset.fxSpot='1';
   card.addEventListener('pointermove',e=>{
@@ -789,7 +911,7 @@ function rbViewFX(){
     if(rows.length) tl.from([...rows].slice(0,12),{x:-16,opacity:0,duration:.36,stagger:.04,
       clearProps:'transform,opacity'},'-=.3');
   }
-  const rects=app.querySelectorAll('.main svg rect');
+  const rects=app.querySelectorAll('.main svg rect:not(.rb-evil-bar)'); /* EvilCharts bars animate via CSS */
   if(rects.length) gsap.from(rects,{scaleY:0,transformOrigin:'50% 100%',duration:.6,ease:'power3.out',stagger:.05,clearProps:'transform'});
   const dots=app.querySelectorAll('.rb-week-dot.on');
   if(dots.length) gsap.from(dots,{scale:0,duration:.4,ease:'back.out(2)',stagger:.05,clearProps:'transform'});
@@ -809,7 +931,7 @@ function rbViewFX(){
 /* Skeleton handoff: grey shapes matching content, never a bare text card. */
 function skeletonHTML(rows) {
   const n = rows || 3;
-  return '<div class="skeleton" role="status" aria-label="Loading">' +
+  return '<div class="skeleton t-skeleton" role="status" aria-label="Loading">' +
     '<div class="sk sk-title"></div>' +
     Array.from({ length: n }, () => '<div class="sk sk-row"></div>').join('') + '</div>';
 }
@@ -817,7 +939,7 @@ function skeletonHTML(rows) {
 function btnBusy(btn, label) {
   if (!btn) return;
   btn.disabled = true; btn.dataset.label = btn.innerHTML;
-  btn.innerHTML = '<span class="spinner" aria-hidden="true"></span>' + esc(label || 'Working…');
+  btn.classList.add('t-text-swap'); btn.innerHTML = '<span class="spinner" aria-hidden="true"></span>' + esc(label || 'Working…');
 }
 function btnDone(btn, label) {
   if (!btn) return;
@@ -837,6 +959,7 @@ function animateCount(el, to, suffix) {
   let from = 0;
   try { from = Number(sessionStorage.getItem(key)) || 0; } catch (e) {}
   try { sessionStorage.setItem(key, String(to)); } catch (e) {}
+  el.classList.add('t-number-pop');
   if (reducedMotion() || from === to) { el.textContent = to + suffix; return; }
   const t0 = performance.now(), dur = 400;
   const step = now => {
@@ -1124,7 +1247,7 @@ function viewLanding() {
         : `<a class="btn btn-ghostnav nav-login" href="/auth?mode=login" data-link>Log in</a>
            <a class="btn btn-green" href="/auth?mode=signup" data-link>Sign up free</a>`}
     </div></header>
-    <section class="hero" data-effect="SoftAurora">
+    <section class="hero rb-motionsites-hero" data-effect="SoftAurora MotionSites" data-motion-spec="depth:aurora>mascot>cards;enter:700ms expo.out stagger80;parallax:desktop-pointer">
       <div class="hero-left">
         <span class="pill">${ICONS.sparkle}Built for GCSE, A-Level, AS Level &amp; BTEC</span>
         <h1 class="rb-blurtext" data-effect="BlurText"><span style="animation-delay:.05s">Plan</span> <span style="animation-delay:.15s">smarter.</span>
@@ -1188,7 +1311,7 @@ function viewLanding() {
       <p class="rb-eyebrow">Try the tools</p>
       <h2>See ReviseAI <span class="green">think.</span></h2>
       <p class="lede">Tap a tool. This is the real experience, in miniature.</p>
-      <div class="rb-demo" data-rb-demo>
+      <div class="rb-demo" data-rb-demo data-lib="Libraries.dev border-beam + UIArc/beUI gliding tabs">
         <div class="rb-demo-tabs" role="tablist" aria-label="ReviseAI tool demos">
           <button type="button" role="tab" aria-selected="true">Flashcards</button>
           <button type="button" role="tab" aria-selected="false">AI Tutor</button>
@@ -1405,6 +1528,8 @@ function viewAuth() {
       el.className = 'field-msg' + (msg ? (ok ? ' ok' : ' bad') : '');
       input.classList.toggle('invalid', !!msg && !ok);
       input.classList.toggle('valid', !!ok);
+      el.classList.add('t-text-swap');
+      if (msg && !ok && !reducedMotion()) { input.classList.remove('t-error-shake'); void input.offsetWidth; input.classList.add('t-error-shake'); }
     };
     const checkName = () => {
       const el = $('#f-name'); if (!el) return true;
@@ -1720,7 +1845,7 @@ function viewApp(path) {
         <span class="app-top-logo">${logo()}</span>
         <div class="search-wrap" id="search-box">
           <button type="button" class="icon-btn" id="search-toggle" aria-label="Search subjects and topics" aria-expanded="false">${RB_NAV_ICONS.search}</button>
-          <input id="search-input" type="search" placeholder="Search subjects, topics, criteria…" aria-label="Search subjects and topics" autocomplete="off">
+          <input id="search-input" type="search" placeholder="Search subjects, topics, criteria…" aria-label="Search subjects and topics" autocomplete="off"><kbd class="rb-cmdk-hint" aria-hidden="true">⌘K</kbd>
           <div class="search-results" id="search-results"></div>
         </div>
       </header>
@@ -1816,7 +1941,7 @@ function viewDashboard(main, u, d) {
   const max = Math.max.apply(null, d.activity.concat([10]));
   const bars = d.activity.map((v, i) => {
     const h = Math.round((v / max) * 110) + 4;
-    return `<g><rect x="${18 + i * 52}" y="${130 - h}" width="34" height="${h}" rx="8" fill="${i === 6 ? '#1a9e4b' : 'rgba(120,120,128,.45)'}"/>
+    return `<g><rect class="rb-evil-bar" style="--i:${i}" x="${18 + i * 52}" y="${130 - h}" width="34" height="${h}" rx="8" fill="${i === 6 ? 'url(#rbXpGrad)' : 'url(#rbXpPattern)'}"/>
       <text x="${35 + i * 52}" y="150" text-anchor="middle" font-size="12" fill="currentColor">${days[i]}</text>
       <text x="${35 + i * 52}" y="${122 - h}" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">${v}</text></g>`;
   }).join('');
@@ -1841,7 +1966,7 @@ function viewDashboard(main, u, d) {
   main.innerHTML = `
     ${head('Hey, ' + esc(u.name.split(' ')[0]), 'Here is your revision at a glance. Keep the streak alive.')}
     <p class="small"><span class="sync-pill" id="sync-indicator">${esc(syncStatusLabel())}</span></p>
-    <div class="card continue-card">
+    <div class="card continue-card rb-board-card" data-lib="Libraries.dev border-beam (one per view) + BoardUI">
       <h2>${la ? 'Jump back in' : 'Ready when you are'}</h2>
       <p>${la ? esc(la.label) : 'Start your first study round — mixed questions, misses come back, everything free.'}
         ${d.streakInfo && d.streakInfo.freezes ? '<span class="badge badge-pop">' + d.streakInfo.freezes + ' streak freeze' + (d.streakInfo.freezes > 1 ? 's' : '') + ' banked</span>' : ''}</p>
@@ -1862,10 +1987,10 @@ function viewDashboard(main, u, d) {
     </div>
     <div class="card mt"><h2>Your subject path</h2><div id="subject-path">${loadingHTML('your subject path')}</div></div>
     <div class="stats mt">
-      <div class="card stat"><div class="num"><span data-count-key="streak">0</span></div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
-      <div class="card stat"><div class="num"><span data-count-key="xp">0</span></div><div class="lbl">Total XP</div></div>
-      <div class="card stat"><div class="num"><span data-rb-num="${d.decks.reduce((n, x) => n + x.cards.length, 0)}">0</span></div><div class="lbl">Flashcards</div></div>
-      <div class="card stat"><div class="num">${nextExam ? '<span data-rb-num="'+daysLeft+'">0</span>' : '—'}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'No exam set'}</div></div>
+      <div class="card stat rb-board-stat"><div class="num"><span data-count-key="streak">0</span></div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
+      <div class="card stat rb-board-stat"><div class="num"><span data-count-key="xp">0</span></div><div class="lbl">Total XP</div></div>
+      <div class="card stat rb-board-stat"><div class="num"><span data-rb-num="${d.decks.reduce((n, x) => n + x.cards.length, 0)}">0</span></div><div class="lbl">Flashcards</div></div>
+      <div class="card stat rb-board-stat"><div class="num">${nextExam ? '<span data-rb-num="'+daysLeft+'">0</span>' : '—'}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'No exam set'}</div></div>
     </div>
 
     <div class="card rb-dash-progress">
@@ -1874,9 +1999,13 @@ function viewDashboard(main, u, d) {
       <div class="rb-week-dots" aria-label="Active days this week">${d.activity.map((v,i)=>`<span class="rb-week-dot${v>0?' on':''}" title="${days[i]}: ${v} XP">${days[i][0]}</span>`).join('')}</div>
     </div>
     <div class="grid2">
-      <div class="card"><h2>Progress this week (XP)</h2>
-        <svg viewBox="0 0 390 160" width="100%" role="img" aria-label="XP earned each day this week">${bars}</svg>
-        <p class="small">Earn XP from flashcards, lessons and quizzes.</p></div>
+      <div class="card rb-board-card rb-evil-card" data-lib="EvilCharts designed SVG + BoardUI"><h2>Progress this week (XP)</h2>
+        <svg class="rb-evil-chart" viewBox="0 0 390 160" width="100%" role="img" aria-label="XP earned each day this week"><defs>
+          <linearGradient id="rbXpGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#15803d"/></linearGradient>
+          <pattern id="rbXpPattern" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="rgba(120,120,128,.28)"/><rect width="3" height="7" fill="rgba(120,120,128,.5)"/></pattern>
+          <filter id="rbXpGlow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+        </defs>${bars}</svg>
+        <p class="small">${d.activity.some(v=>v>0) ? 'Earn XP from flashcards, lessons and quizzes.' : 'No XP yet this week — study anything and these bars grow with your real XP.'}</p></div>
       <div class="card"><h2>Readiness by unit</h2><div id="readiness">${loadingHTML('your readiness')}</div>
         <p class="btn-row"><a class="btn btn-ghost btn-sm" href="/app/quizzes" data-link>Practise now</a>
         <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Open lessons</a></p></div>
@@ -3087,11 +3216,13 @@ function mountFlipCards(zone, d, opts) {
       cardEl.classList.toggle('rb-flipped', flipped);
     };
     cardEl.onkeydown = e => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); }
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault(); e.stopPropagation(); flip();
+      }
     };
-    let sx = 0, sy = 0, dx = 0, dragging = false;
+    let sx = 0, sy = 0, dx = 0, dragging = false, lastX = 0, lastT = 0, vel = 0; /* Bencho physical drag */
     cardEl.addEventListener('pointerdown', e => {
-      sx = e.clientX; sy = e.clientY; dx = 0; dragging = false;
+      sx = e.clientX; sy = e.clientY; dx = 0; dragging = false; lastX = e.clientX; lastT = performance.now(); vel = 0;
       try { cardEl.setPointerCapture(e.pointerId); } catch (err) {}
     });
     cardEl.addEventListener('pointermove', e => {
@@ -3101,8 +3232,10 @@ function mountFlipCards(zone, d, opts) {
       }
       if (!dragging) return;
       dx = mx;
+      const now = performance.now(); if (now > lastT) vel = (e.clientX - lastX) / (now - lastT);
+      lastX = e.clientX; lastT = now;
       cardEl.style.transform = 'translateX(' + dx + 'px) rotate(' +
-        Math.max(-8, Math.min(8, dx / 18)) + 'deg)';
+        Math.max(-10, Math.min(10, dx / 16)) + 'deg) scale(' + (1 - Math.min(.04, Math.abs(dx) / 4000)) + ')';
       cardEl.classList.toggle('rb-swipe-know', dx > 40);
       cardEl.classList.toggle('rb-swipe-learn', dx < -40);
     });
@@ -3110,9 +3243,15 @@ function mountFlipCards(zone, d, opts) {
       cardEl.classList.remove('rb-dragging', 'rb-swipe-know', 'rb-swipe-learn');
       if (!dragging) { flip(); return; }
       dragging = false;
-      if (dx > 90) { cardEl.style.transform = ''; grade(true); }
-      else if (dx < -90) { cardEl.style.transform = ''; grade(false); }
-      else cardEl.style.transform = '';
+      const fling = Math.abs(vel) > 0.55 && Math.abs(dx) > 36; /* Bencho: velocity counts, not just distance */
+      if (dx > 90 || (fling && vel > 0)) { rbLibFling(cardEl, 1); grade(true); }
+      else if (dx < -90 || (fling && vel < 0)) { rbLibFling(cardEl, -1); grade(false); }
+      else rbLibSpringBack(cardEl, dx);
+    });
+    cardEl.addEventListener('pointercancel', () => {
+      dragging = false; dx = 0;
+      cardEl.classList.remove('rb-dragging', 'rb-swipe-know', 'rb-swipe-learn');
+      cardEl.style.transform = '';
     });
     zone.querySelector('#flip-know').onclick = () => grade(true);
     zone.querySelector('#flip-dont').onclick = () => grade(false);
@@ -3138,6 +3277,7 @@ function mountFlipCards(zone, d, opts) {
     if (!zone.isConnected) { document.removeEventListener('keydown', onKey); return; }
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if ((tag === 'BUTTON' || tag === 'A') && (e.key === ' ' || e.key === 'Enter')) return;
     if (e.key === 'ArrowRight' || e.key === '2') zone._flipGrade && zone._flipGrade(true);
     else if (e.key === 'ArrowLeft' || e.key === '1') zone._flipGrade && zone._flipGrade(false);
     else if (e.key === ' ') { e.preventDefault(); zone._flipFlip && zone._flipFlip(); }
@@ -4144,6 +4284,10 @@ function viewTutor(main, d) {
     bubble(text, true);
     history.push({ role: 'user', content: text.slice(0, 2000) });
     const thinking = bubble('<span class="rb-typing" aria-label="Thinking"><i></i><i></i><i></i></span>', false, true);
+    const rbOrbTimer = setTimeout(() => { /* Libraries.dev thinking-orb: only if wait >2s */
+      if (thinking.isConnected && thinking.querySelector('.rb-typing'))
+        thinking.innerHTML = '<span class="rb-thinking-orb" role="status" aria-label="AI tutor is thinking"></span><span class="small">Thinking…</span>';
+    }, 2000);
     let core = null;
     if (course) { try { core = (await loadCourseData(course)).core; } catch (err) {} }
     const hits = core ? tutorHits(core, text) : [];
@@ -4179,8 +4323,9 @@ function viewTutor(main, d) {
       : '<p class="small"><span class="badge amber">Offline help</span></p>';
     const cites = hits.slice(0, 3).map(h =>
       `<span class="badge se-cite">${esc(h.where)}</span>`).join(' ');
-    thinking.innerHTML = sourceLabel + mdHTML(reply) +
-      (cites ? `<p class="se-cites">${cites}</p>` : '');
+    clearTimeout(rbOrbTimer);
+    rbLibStreamHTML(thinking, sourceLabel + mdHTML(reply) +
+      (cites ? `<p class="se-cites">${cites}</p>` : '')); /* Kobra streaming text */
     const chat = $('#chat');
     chat.scrollTop = chat.scrollHeight;
     followChips(lastTopic);

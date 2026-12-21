@@ -1331,3 +1331,162 @@ html[data-theme="dark"] .badge.grade-d{color:#fcd34d}
 .rb-face-back{transform:none;opacity:0;visibility:hidden;pointer-events:none}
 .rb-flip.rb-flipped .rb-face-front{opacity:0;visibility:hidden;pointer-events:none;transform:scale(.985)}
 .rb-flip.rb-flipped .rb-face-back{opacity:1;visibility:visible;pointer-events:auto;transform:none}
+
+/* ===== 10-library pattern ports (own vanilla CSS; no external code) =====
+   MotionSites hero · HorizonX liquid glass · Libraries.dev beam/orb ·
+   Bencho physics feel · BoardUI dashboard · beUI morphs · Transitions.dev t-* ·
+   UIArc calm tokens · Kobra command menu · EvilCharts SVG */
+:root{
+  /* UIArc calm motion tokens + HorizonX motion-kit timing */
+  --rb-enter:220ms; --rb-exit:150ms; --rb-calm:cubic-bezier(.32,.72,0,1);
+  --rb-spring:cubic-bezier(.34,1.45,.64,1);
+  /* BoardUI dashboard tokens */
+  --board-radius:22px; --board-pad:20px; --board-gap:14px;
+  --board-num:34px; --board-label:13px;
+  --board-shadow:0 1px 2px rgba(16,24,20,.05),0 12px 32px -16px rgba(16,24,20,.18);
+  --rb-hero-x:0px; --rb-hero-y:0px; --rb-hero-x2:0px;
+}
+html[data-theme="dark"]{--board-shadow:0 1px 2px rgba(0,0,0,.4),0 16px 36px -18px rgba(0,0,0,.7)}
+
+/* MotionSites: cinematic hero spec — layered depth (aurora back, mascot mid,
+   flashcard front), exact timing handled by GSAP timeline (700ms expo.out,
+   80ms stagger); pointer parallax moves layers at different rates. */
+.rb-motionsites-hero{position:relative;isolation:isolate}
+.rb-motionsites-hero::before{content:"";position:absolute;inset:-6% -4%;z-index:-2;border-radius:36px;
+  background:radial-gradient(42% 52% at 78% 30%,rgba(52,211,153,.28),transparent 70%),
+             radial-gradient(36% 44% at 16% 18%,rgba(45,212,191,.20),transparent 70%),
+             radial-gradient(30% 38% at 55% 88%,rgba(56,189,248,.14),transparent 70%);
+  filter:blur(6px);transform:translate(var(--rb-hero-x2),0);transition:transform .5s var(--rb-calm)}
+.rb-motionsites-hero .mascot-zone img{transform:translate(var(--rb-hero-x),var(--rb-hero-y));
+  transition:transform .45s var(--rb-calm);filter:drop-shadow(0 28px 36px rgba(21,128,61,.28))}
+.rb-motionsites-hero .rb-swap{transform:translate(calc(var(--rb-hero-x)*1.5),calc(var(--rb-hero-y)*1.4));
+  transition:transform .45s var(--rb-calm)}
+
+/* HorizonX: liquid-glass chrome — translucent, saturated blur, specular edge.
+   Motion-kit: enter 180-260ms, exit 120-180ms. */
+.rb-liquid-glass{
+  background:color-mix(in srgb,var(--card,#fff) 68%,transparent)!important;
+  -webkit-backdrop-filter:blur(18px) saturate(1.7);backdrop-filter:blur(18px) saturate(1.7);
+  border:1px solid color-mix(in srgb,#fff 55%,var(--border));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.65),inset 0 -1px 0 rgba(16,24,20,.05),
+             0 14px 36px -18px rgba(16,24,20,.35);
+  transition:transform var(--rb-enter) var(--rb-calm),opacity var(--rb-enter) var(--rb-calm)}
+html[data-theme="dark"] .rb-liquid-glass{
+  background:color-mix(in srgb,var(--card,#161a17) 62%,transparent)!important;
+  border-color:rgba(255,255,255,.14);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 16px 38px -18px rgba(0,0,0,.75)}
+.more-sheet.rb-liquid-glass{transition:transform var(--rb-enter) var(--rb-spring),opacity var(--rb-exit) ease}
+.search-results.rb-liquid-glass{transform-origin:top right;animation:t-origin-in var(--rb-enter) var(--rb-calm)}
+
+/* Libraries.dev: border-beam on ONE key card only (never stacked effects) */
+@property --rb-beam{syntax:"<angle>";initial-value:0deg;inherits:false}
+.rb-border-beam{position:relative;border-radius:var(--board-radius)}
+.rb-border-beam::before{content:"";position:absolute;inset:-1.5px;border-radius:inherit;padding:1.5px;
+  background:conic-gradient(from var(--rb-beam),transparent 0 68%,#34d399 82%,#14b8a6 90%,transparent 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none;
+  animation:rb-beam-spin 4.5s linear infinite}
+@keyframes rb-beam-spin{to{--rb-beam:360deg}}
+/* Libraries.dev thinking-orb (AI Tutor wait >2s) */
+.rb-thinking-orb{display:inline-block;width:26px;height:26px;border-radius:50%;vertical-align:-7px;margin-right:10px;
+  background:radial-gradient(circle at 32% 30%,#a7f3d0,#34d399 45%,#0d9488 78%,#065f46);
+  box-shadow:0 0 0 0 rgba(52,211,153,.45),0 8px 20px -6px rgba(13,148,136,.65);
+  animation:rb-orb 1.6s ease-in-out infinite}
+@keyframes rb-orb{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(52,211,153,.45)}
+  50%{transform:scale(1.14);box-shadow:0 0 0 12px rgba(52,211,153,0)}}
+
+/* Bencho: physical micro-interactions — press squash, hold fill, card drag */
+.btn,.chip,.option,.rb-grade{transition:transform .16s var(--rb-spring),background .2s,border-color .2s,box-shadow .2s}
+.btn:active,.chip:active,.option:active{transform:scale(.965)}
+.hold-btn{position:relative;overflow:hidden;transition:transform .18s var(--rb-spring)}
+.hold-btn:active,.hold-btn.holding{transform:scale(.975)}
+.hold-btn .hold-fill{background:linear-gradient(90deg,rgba(239,68,68,.35),rgba(249,115,22,.4));
+  transform-origin:left}
+.rb-flip{cursor:grab;touch-action:pan-y}
+.rb-flip.rb-dragging{cursor:grabbing}
+.rb-flip.rb-swipe-know{box-shadow:0 18px 44px -16px rgba(34,197,94,.65)}
+.rb-flip.rb-swipe-learn{box-shadow:0 18px 44px -16px rgba(245,158,11,.65)}
+#flip-star{transition:transform .25s var(--rb-spring),color .2s}
+#flip-star[aria-pressed="true"]{transform:scale(1.25) rotate(12deg);color:#f59e0b}
+
+/* BoardUI: dashboard tokens, designed stat/chart cards, tabular numbers */
+.rb-board-card,.rb-board-stat{border-radius:var(--board-radius);padding:var(--board-pad);
+  box-shadow:var(--board-shadow)}
+.rb-board-stat .num{font-size:var(--board-num);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.rb-board-stat .lbl{font-size:var(--board-label)}
+.stats{gap:var(--board-gap)}
+.rb-dash-progress .rb-ring-num,.rb-evil-chart text{font-variant-numeric:tabular-nums}
+
+/* beUI: morphing icons + animated accordion springs */
+.rb-morph-icon{display:inline-flex;transition:transform .3s var(--rb-spring)}
+a.active .rb-morph-icon,button.active .rb-morph-icon{transform:scale(1.18) translateY(-1px)}
+.bottom-nav a:hover .rb-morph-icon,.side nav a:hover .rb-morph-icon{transform:scale(1.12)}
+[data-theme-btn]{transition:transform .35s var(--rb-spring)}
+[data-theme-btn]:active{transform:rotate(40deg) scale(.9)}
+details.rb-faq summary{transition:padding .25s var(--rb-calm)}
+details.rb-faq summary::marker{content:""}
+details.rb-faq summary::after{content:"+";float:right;font-weight:800;color:var(--primary,#16a34a);
+  transition:transform .35s var(--rb-spring)}
+details.rb-faq[open] summary::after{transform:rotate(45deg)}
+
+/* Transitions.dev: portable t-* CSS transitions */
+.t-number-pop{font-variant-numeric:tabular-nums;animation:t-pop .45s var(--rb-spring)}
+@keyframes t-pop{0%{transform:scale(.82)}55%{transform:scale(1.12)}100%{transform:scale(1)}}
+.t-text-swap{animation:t-swap var(--rb-enter) var(--rb-calm)}
+@keyframes t-swap{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes t-origin-in{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
+.more-sheet{transform-origin:bottom right}
+.picker-card.sheet-open{transform-origin:bottom center;animation:t-origin-in var(--rb-enter) var(--rb-calm)}
+.badge{animation:t-badge-pop .4s var(--rb-spring)}
+@keyframes t-badge-pop{0%{transform:scale(.6)}60%{transform:scale(1.15)}100%{transform:scale(1)}}
+.t-error-shake{animation:t-shake .36s ease}
+@keyframes t-shake{0%,100%{transform:none}20%{transform:translateX(-6px)}40%{transform:translateX(5px)}
+  60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
+.t-skeleton .sk{animation:t-shimmer 1.6s ease-in-out infinite}
+@keyframes t-shimmer{0%,100%{opacity:.55}50%{opacity:1}}
+.rb-stagger-in{animation:t-skeleton-in .42s var(--rb-calm) both;animation-delay:var(--rb-delay,0ms)}
+@keyframes t-skeleton-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+/* UIArc: gliding button-group + donut ring morph between datasets */
+.rb-lib-glide-wrap{position:relative}
+.rb-lib-glide{position:absolute;left:0;top:0;border-radius:999px;pointer-events:none;z-index:0;
+  background:linear-gradient(135deg,#16a34a,#0d9488);opacity:0;
+  transition:transform .34s var(--rb-calm),width .34s var(--rb-calm),height .34s var(--rb-calm),opacity .2s}
+.rb-lib-glide-wrap>button,.rb-lib-glide-wrap>a{position:relative;z-index:1;min-height:44px}
+.rb-demo-tabs.rb-lib-glide-wrap>button.active{background:transparent;color:#fff}
+.chips.rb-lib-glide-wrap>.chip.active{background:transparent;color:#fff}
+.rb-uiarc-donut .rb-ring-fg{transition:stroke-dashoffset .8s var(--rb-calm),stroke .4s}
+
+/* Kobra: command-menu search, toast stack swipe, streaming text */
+.rb-cmdk-hint{display:none}
+@media (hover:hover) and (pointer:fine){
+  .search-wrap{position:relative}
+  .rb-cmdk-hint{display:inline-block;position:absolute;right:10px;top:50%;transform:translateY(-50%);
+    font:600 11px/1 inherit;padding:4px 6px;border-radius:6px;border:1px solid var(--border);
+    color:var(--muted,#667);background:color-mix(in srgb,var(--card,#fff) 70%,transparent);pointer-events:none}
+  .search-wrap.open .rb-cmdk-hint{display:none}
+}
+.search-wrap.rb-command-menu .search-results{border-radius:18px;padding:8px}
+.search-hit{min-height:48px;border-radius:12px;transition:transform .16s var(--rb-spring),background .16s}
+.search-hit:hover,.search-hit:focus-visible{transform:translateX(3px)}
+#toasts .toast{transition:transform var(--rb-enter) var(--rb-spring),opacity var(--rb-exit) ease;
+  touch-action:pan-y;cursor:grab}
+#toasts .toast:active{cursor:grabbing}
+.rb-stream-word{display:inline-block;animation:t-swap .32s var(--rb-calm) both}
+
+/* EvilCharts: designed SVG — gradient + pattern + glow, animated growth */
+.rb-evil-card{overflow:hidden}
+.rb-evil-chart .rb-evil-bar{transform-origin:center 130px;filter:url(#rbXpGlow);
+  animation:rb-evil-grow .7s var(--rb-calm) both;animation-delay:calc(var(--i,0)*70ms)}
+@keyframes rb-evil-grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+.rb-evil-chart text{font-weight:700}
+
+@media (prefers-reduced-motion: reduce){
+  .rb-border-beam::before,.rb-thinking-orb,.t-number-pop,.t-text-swap,.badge,
+  .t-error-shake,.t-skeleton .sk,.rb-stagger-in,.rb-stream-word,
+  .rb-evil-chart .rb-evil-bar,.search-results.rb-liquid-glass{animation:none!important}
+  .rb-liquid-glass,.rb-lib-glide,.rb-morph-icon,.btn,.chip,.option,
+  .rb-motionsites-hero::before,.rb-motionsites-hero .mascot-zone img,
+  .rb-motionsites-hero .rb-swap,.rb-uiarc-donut .rb-ring-fg{transition:none!important}
+  .rb-motionsites-hero .mascot-zone img,.rb-motionsites-hero .rb-swap{transform:none}
+}
