@@ -282,17 +282,21 @@ function rbCountUps(root) {
 /* RotatingText hero subjects */
 function rbRotating(el, words) {
   if (!el || reducedMotion()) return;
-  let i = 0;
+  let i = 0, busy = false;
   const tick = () => {
     if (!el.isConnected) { clearInterval(timer); return; }
+    if (busy || document.hidden) return;
     const b = el.querySelector('b'); if (!b) return;
-    b.classList.add('rb-out');
+    busy = true;
+    b.classList.remove('rb-in'); b.classList.add('rb-out');
     setTimeout(() => {
       i = (i + 1) % words.length;
       b.textContent = words[i];
       b.classList.remove('rb-out'); b.classList.add('rb-in');
-      setTimeout(() => b.classList.remove('rb-in'), 500);
+      setTimeout(() => { b.classList.remove('rb-in', 'rb-out'); busy = false; }, 500);
     }, 320);
+    /* Safety: the word must never stay invisible if a timer is throttled. */
+    setTimeout(() => { b.classList.remove('rb-in', 'rb-out'); busy = false; }, 1400);
   };
   const timer = setInterval(tick, 2400);
 }
@@ -752,7 +756,7 @@ function rbLandingFX(){
     .from('.hero .ticks span',{y:10,opacity:0,duration:.5,stagger:.06},'-=.4')
     .from('.mascot-zone img',{y:26,opacity:0,scale:.96,duration:.9},'-=.7')
     .from('.rb-swap',{y:30,opacity:0,duration:.8},'-=.65');
-  setTimeout(()=>{document.querySelectorAll('.hero-ctas .btn,.hero .sub,.hero .pill').forEach(el=>{el.style.opacity='';el.style.transform='';});},2500);
+  setTimeout(()=>{document.querySelectorAll('.hero-ctas .btn,.hero .sub,.hero .pill,.hero .rb-rot-line').forEach(el=>{el.style.opacity='';el.style.transform='';});},2500);
   gsap.to('.mascot-zone img',{y:-10,duration:2.6,ease:'sine.inOut',yoyo:true,repeat:-1});
   if(window.ScrollTrigger){
     gsap.to('.mascot-zone',{y:-36,ease:'none',
@@ -1853,6 +1857,7 @@ function viewApp(path) {
       </header>
       <main class="main page-in" id="main"></main>
     </div>
+  </div>
     <nav class="bottom-nav" aria-label="Main" data-effect="GlassSurface GooeyNav">${BOTTOM_NAV.map(n =>
       `<a href="${n[0]}" data-link class="${navActive(path, n[0]) ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
       <button type="button" class="more-btn ${inMore ? 'active' : ''}" id="more-btn" aria-haspopup="true" aria-expanded="false">
@@ -1863,8 +1868,7 @@ function viewApp(path) {
       <div class="sheet-handle" aria-hidden="true"></div>
       ${MORE_NAV.map(n => `<a href="${n[0]}" data-link role="menuitem" class="${path === n[0] ? 'active' : ''}"><span>${n[1]}</span>${n[2]}</a>`).join('')}
       <button type="button" class="more-logout" id="logout-more"><span>${RB_NAV_ICONS.logout}</span>Log out</button>
-    </div>
-  </div>`;
+    </div>`;
   mountSearch(app, d);
   const sheet = $('#more-sheet'), moreBtn = $('#more-btn');
   const backdrop = $('#rb-backdrop');
@@ -2028,10 +2032,14 @@ function pwaIsIOS() {
   return /iphone|ipad|ipod/i.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
-function pwaInstallCardHTML() {
+function pwaInstallCardHTML(compact) {
   if (pwaStandalone()) return '';
   try { if (localStorage.getItem('reviseai-install-dismissed')) return ''; } catch (e) {}
   const ios = pwaIsIOS();
+  if (compact) return `<div class="install-banner" id="pwa-install-card">
+    <span>📱 <strong style="color:var(--heading)">Get the app</strong> — full-screen, works offline.</span>
+    <span class="btn-row"><button type="button" class="btn btn-green btn-sm" id="pwa-install-btn">${ios ? 'Show me how' : 'Install'}</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="pwa-install-dismiss" aria-label="Dismiss install banner">✕</button></span></div>`;
   return `<div class="card mt pwa-install-card" id="pwa-install-card">
     <h2>📱 Install the ReviseAI app</h2>
     <p class="small">Add ReviseAI to your home screen — opens full-screen like a real app,
@@ -2146,20 +2154,15 @@ function pwaInit() {
 }
 
 function viewDashboard(main, u, d) {
-  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Today'];
-  const max = Math.max.apply(null, d.activity.concat([10]));
-  const bars = d.activity.map((v, i) => {
-    const h = Math.round((v / max) * 110) + 4;
-    return `<g><rect class="rb-evil-bar" style="--i:${i}" x="${18 + i * 52}" y="${130 - h}" width="34" height="${h}" rx="8" fill="${i === 6 ? 'url(#rbXpGrad)' : 'url(#rbXpPattern)'}"/>
-      <text x="${35 + i * 52}" y="150" text-anchor="middle" font-size="12" fill="currentColor">${days[i]}</text>
-      <text x="${35 + i * 52}" y="${122 - h}" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">${v}</text></g>`;
-  }).join('');
+  /* Decluttered home (21 Dec): greeting, one Continue hero, compact
+     Today plan, one stats row. Subject path/readiness detail live in
+     Learn, decks in Flashcards, exam plan in Exam Ready, reminder +
+     week XP + install in Account (More sheet). Nothing deleted. */
   const nextExam = d.exams.slice().sort((a, b) => a.date < b.date ? -1 : 1)[0];
   const daysLeft = nextExam ? Math.max(0, Math.ceil((new Date(nextExam.date) - Date.now()) / 864e5)) : null;
   ensureData(d);
   const la = d.lastActivity;
-  const dueList = dueItems(d, null, null);
-  const dueCount = dueList.length;
+  const dueCount = dueItems(d, null, null).length;
   const dailyDone = seDailyCount(d), dailyTarget = seDailyTarget(d);
   const jumpHref = (() => {
     if (!la) return '/app/study';
@@ -2181,9 +2184,7 @@ function viewDashboard(main, u, d) {
         ${d.streakInfo && d.streakInfo.freezes ? '<span class="badge badge-pop">' + d.streakInfo.freezes + ' streak freeze' + (d.streakInfo.freezes > 1 ? 's' : '') + ' banked</span>' : ''}</p>
       <p class="btn-row">
         <a class="btn btn-grad btn-lg" href="${esc(jumpHref)}" data-link>${la ? 'Continue studying' : 'Start studying'}</a>
-        <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Lessons</a>
-        <a class="btn btn-ghost btn-sm" href="/app/quizzes/test" data-link>Test mode</a>
-        <a class="btn btn-ghost btn-sm" href="/app/quizzes/match" data-link>Match</a>
+        ${dueCount ? '<a class="btn btn-ghost btn-sm" href="/app/study?due=1&all=1" data-link>Review ' + dueCount + ' due</a>' : ''}
       </p>
       <div class="se-daily">
         <p class="small"><strong style="color:var(--heading)">Daily quest:</strong>
@@ -2191,55 +2192,21 @@ function viewDashboard(main, u, d) {
           ${dailyDone >= dailyTarget ? '· done for today 🎉' : ''}
           ${dueCount ? '· <strong style="color:var(--heading)">' + dueCount + ' due today</strong> across your subjects' : ''}</p>
         <div class="bar"><i style="width:${Math.min(100, dailyDone / dailyTarget * 100)}%"></i></div>
-        ${dueCount ? '<p class="btn-row mt"><a class="btn btn-green btn-sm" href="/app/study?due=1&all=1" data-link>Review due items — all subjects</a></p>' : ''}
       </div>
     </div>
-    <div class="card mt"><h2>Today plan</h2><div id="today-plan">${loadingHTML('your today plan')}</div></div>
-    <div class="card mt"><h2>Your subject path</h2><div id="subject-path">${loadingHTML('your subject path')}</div></div>
-    <div class="stats mt">
-      <div class="card stat rb-board-stat"><div class="num"><span data-count-key="streak">0</span></div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
+    <div class="card mt today-card"><h2>Today plan</h2><div id="today-plan">${loadingHTML('your today plan')}</div></div>
+    <div class="stats stats-compact mt">
+      <div class="card stat rb-board-stat"><div class="num"><span data-count-key="streak">0</span></div><div class="lbl">🔥 Day streak</div></div>
       <div class="card stat rb-board-stat"><div class="num"><span data-count-key="xp">0</span></div><div class="lbl">Total XP</div></div>
-      <div class="card stat rb-board-stat"><div class="num"><span data-rb-num="${d.decks.reduce((n, x) => n + x.cards.length, 0)}">0</span></div><div class="lbl">Flashcards</div></div>
-      <div class="card stat rb-board-stat"><div class="num">${nextExam ? '<span data-rb-num="'+daysLeft+'">0</span>' : '—'}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'No exam set'}</div></div>
+      <div class="card stat rb-board-stat"><div class="num" id="dash-readiness">—</div><div class="lbl">Readiness</div></div>
+      <div class="card stat rb-board-stat"><div class="num">${nextExam ? '<span data-rb-num="'+daysLeft+'">0</span>' : dueCount}</div><div class="lbl">${nextExam ? 'Days to ' + esc(nextExam.subject) : 'Due today'}</div></div>
     </div>
-
-    <div class="card rb-dash-progress">
-      <div class="rb-dash-ring">${rbRingHTML(0,'Overall readiness')}<div><h2>Overall readiness</h2>
-      <p class="small" id="rb-ready-label">Study anything and this ring fills with your real readiness.</p></div></div>
-      <div class="rb-week-dots" aria-label="Active days this week">${d.activity.map((v,i)=>`<span class="rb-week-dot${v>0?' on':''}" title="${days[i]}: ${v} XP">${days[i][0]}</span>`).join('')}</div>
-    </div>
-    <div class="grid2">
-      <div class="card rb-board-card rb-evil-card" data-lib="EvilCharts designed SVG + BoardUI"><h2>Progress this week (XP)</h2>
-        <svg class="rb-evil-chart" viewBox="0 0 390 160" width="100%" role="img" aria-label="XP earned each day this week"><defs>
-          <linearGradient id="rbXpGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#15803d"/></linearGradient>
-          <pattern id="rbXpPattern" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="rgba(120,120,128,.28)"/><rect width="3" height="7" fill="rgba(120,120,128,.5)"/></pattern>
-          <filter id="rbXpGlow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-        </defs>${bars}</svg>
-        <p class="small">${d.activity.some(v=>v>0) ? 'Earn XP from flashcards, lessons and quizzes.' : 'No XP yet this week — study anything and these bars grow with your real XP.'}</p></div>
-      <div class="card"><h2>Readiness by unit</h2><div id="readiness">${loadingHTML('your readiness')}</div>
-        <p class="btn-row"><a class="btn btn-ghost btn-sm" href="/app/quizzes" data-link>Practise now</a>
-        <a class="btn btn-ghost btn-sm" href="/app/learn" data-link>Open lessons</a></p></div>
-      <div class="card"><h2>Your decks</h2>
-        ${d.decks.length ? d.decks.map(x => `<div class="row"><span>${esc(x.title)}</span><span class="badge">${x.cards.length} cards</span></div>`).join('')
-          : '<p>No decks yet.</p>'}
-        <p class="btn-row"><a class="btn btn-ghost btn-sm" href="/app/flashcards" data-link>Study flashcards</a></p></div>
-      <div class="card"><h2>Exam plan</h2>
-        ${d.exams.length ? d.exams.map(x => `<div class="row"><span><strong style="color:var(--heading)">${esc(x.subject)}</strong>
-          <br><span class="small">${esc(x.level)} · ${esc(x.date)}</span></span><span class="badge">${x.plan.length} sessions</span></div>`).join('')
-          : '<p>No exams yet. Add one and we will build your plan around the date.</p>'}
-        <p class="btn-row"><a class="btn btn-ghost btn-sm" href="/app/planner" data-link>Open Exam Ready</a></p></div>
-    </div>
-    ${reminderCardHTML(d)}
-    ${pwaInstallCardHTML()}
-    <p class="mt btn-row"><a class="btn btn-ghost btn-sm" href="/app/account" data-link>My account</a>
-    <button class="btn btn-ghost btn-sm" id="logout2">Log out</button> ${themeBtn()}</p>`;
-  $('#logout2').onclick = logout;
-  wireReminderCard(main, d);
+    ${pwaInstallCardHTML(true)}`;
   wirePwaInstallCard(main);
   maybeNotifyReminder(d);
   animateCount(main.querySelector('[data-count-key="streak"]'), d.streak);
   animateCount(main.querySelector('[data-count-key="xp"]'), d.xp);
-  /* streak repair + readiness (real data, honest empty state) */
+  /* streak repair (real data, honest empty state) */
   ensureData(d);
   if (d.streakInfo.repairFor === todayStr(-1) && d.streakInfo.prevStreak > 1) {
     const card = document.createElement('div');
@@ -2247,7 +2214,7 @@ function viewDashboard(main, u, d) {
     card.innerHTML = `<h2>Missed yesterday?</h2><p>No stress — repair your
       ${d.streakInfo.prevStreak}-day streak free, once. Study anything today to keep it going.</p>
       <p class="btn-row"><button class="btn btn-green" id="repair-streak">Repair streak free</button></p>`;
-    main.querySelector('.stats').after(card);
+    main.querySelector('.continue-card').after(card);
     card.querySelector('#repair-streak').onclick = () => {
       d.streak = d.streakInfo.prevStreak;
       d.streakInfo.repairFor = null;
@@ -2257,8 +2224,7 @@ function viewDashboard(main, u, d) {
     };
   }
   loadCatalog().then(async catalog => {
-    /* Today plan across ALL chosen subjects: due items + weakest topic
-       per subject, daily goal split between them. */
+    /* Today plan across ALL chosen subjects, one compact row each. */
     try {
       const courses = chosenCourses(d, catalog);
       const perSubject = Math.max(3, Math.round(dailyTarget / courses.length));
@@ -2277,57 +2243,26 @@ function viewDashboard(main, u, d) {
       const tp = $('#today-plan');
       if (tp) {
         const nextExamRow = nextExam
-          ? `<p class="small"><strong style="color:var(--heading)">${daysLeft} days to ${esc(nextExam.subject)}</strong>${daysLeft <= 14 ? ' — cram mode: weakest high-yield topics first, review intervals compressed.' : ''}</p>` : '';
+          ? `<p class="small"><strong style="color:var(--heading)">${daysLeft} days to ${esc(nextExam.subject)}</strong>${daysLeft <= 14 ? ' — cram mode: weakest high-yield topics first.' : ''}</p>` : '';
         tp.innerHTML = nextExamRow + (rows.length ? rows.map(({ c, due, weak }) =>
-          `<div class="row"><span><strong style="color:var(--heading)">${esc(c.subject)}</strong><br>
-            <span class="small">${perSubject} questions today${due ? ' · ' + due + ' due' : ''}${weak ? ' · weakest: ' + esc(weak.title) + (weak.pct != null ? ' (' + weak.pct + '%)' : ' (not started)') : ''}</span></span>
-            <span class="btn-row">${due ? `<a class="btn btn-green btn-sm" href="/app/study?due=1&course=${encodeURIComponent(courseKey(c))}" data-link>Due</a>` : ''}
-            <a class="btn btn-grad btn-sm" href="/app/study?course=${encodeURIComponent(courseKey(c))}${weak ? '&topic=' + encodeURIComponent(weak.title) : ''}" data-link>Study</a></span></div>`).join('')
-          : '<p>Pick subjects in setup and your daily plan appears here.</p>') +
-          `<p class="small mt">Daily goal: ${Math.min(dailyDone, dailyTarget)}/${dailyTarget} questions across all subjects.</p>`;
+          `<div class="row today-row"><span class="today-meta"><strong style="color:var(--heading)">${esc(c.subject)}</strong>
+            <span class="small">${perSubject} Q today${due ? ' · ' + due + ' due' : ''}${weak ? ' · weakest: ' + esc(weak.title) + (weak.pct != null ? ' (' + weak.pct + '%)' : '') : ''}</span></span>
+            <a class="btn btn-grad btn-sm" href="/app/study?course=${encodeURIComponent(courseKey(c))}${weak ? '&topic=' + encodeURIComponent(weak.title) : ''}" data-link>Study</a></div>`).join('')
+          : '<p>Pick subjects in setup and your daily plan appears here.</p>');
       }
     } catch (e) { const tp = $('#today-plan'); if (tp) tp.innerHTML = errorHTML('your today plan'); }
-    const course = currentCourse(d, catalog);
-    return loadCourseData(course).then(({ core }) => {
-      const el = $('#readiness'); if (!el) return;
-      const pool = seBuildItems(core);
-      const pathEl = $('#subject-path');
-      if (pathEl) {
-        pathEl.innerHTML = `<p class="small">${esc(courseLabel(course))} · mastery ${seMastery(d, course, pool)}%</p>` +
-          core.topics.map((t, ti) => {
-            const m = seMastery(d, course, pool.filter(i => i.topic === t.title));
-            return `<div class="row se-path-row"><span class="se-path-ring">${rbRingHTML(m, esc(t.title) + ' mastery')}</span>
-              <span style="flex:1"><strong style="color:var(--heading)">${esc(t.title)}</strong><br>
-              <span class="small">${m}% mastery · ${t.subtopics.length} lessons</span></span>
-              <span class="btn-row"><a class="btn btn-green btn-sm" href="/app/study?topic=${encodeURIComponent(t.title)}" data-link>Study</a>
-              <a class="btn btn-ghost btn-sm" href="/app/learn/unit?unit=${ti}" data-link>Lessons</a>
-              ${course.level === 'BTEC' ? '<a class="btn btn-ghost btn-sm" href="/app/coursework" data-link>Coursework</a>' : ''}</span></div>`;
-          }).join('');
-        pathEl.querySelectorAll('[data-rb-ring]').forEach(r => rbSetRing(r, Number(r.dataset.rbRing) || 0));
+    /* Compact readiness stat: whole-course average, unstarted units
+       count as 0 (detail by unit lives in Learn). */
+    try {
+      const course = currentCourse(d, catalog);
+      const { core } = await loadCourseData(course);
+      const rows = readinessRows(d, course, core, seBuildItems(core));
+      const el = $('#dash-readiness');
+      if (el && rows.length) {
+        el.textContent = Math.round(rows.reduce((n, r) => n + (r.pct || 0), 0) / rows.length) + '%';
       }
-      const rows = readinessRows(d, course, core, pool);
-      const scored = rows.filter(r => r.pct !== null).sort((a, b) => a.pct - b.pct);
-      const ms = memoryStrength(d, course);
-      if (!scored.length) {
-        el.innerHTML = `<p>No readiness data yet for <strong style="color:var(--heading)">${esc(courseLabel(course))}</strong>.
-          Study flashcards, finish a lesson or take a quiz and this fills in with your real
-          red / amber / green per unit — weakest first.</p>`;
-        return;
-      }
-      /* Overall counts unscored units as 0 — averaging only scored units
-         let one studied unit show as whole-course readiness. */
-      const rbAvg=Math.round(rows.reduce((n,r)=>n+(r.pct||0),0)/rows.length);
-      rbSetRing(main.querySelector('.rb-dash-ring [data-rb-ring]'),rbAvg);
-      const rbLbl=$('#rb-ready-label'); if(rbLbl) rbLbl.textContent='Across all '+rows.length+' units in '+courseLabel(course)+' ('+scored.length+' started; unstarted units count as 0%). Weakest units first, below.';
-      el.innerHTML = `<p class="small">${esc(courseLabel(course))}${ms ? ' · Memory Strength ' + ms.pct + '%' : ''}
-        ${ms && ms.due ? ' · <a href="/app/study?due=1" data-link>' + ms.due + ' due today</a>' : ''}</p>` +
-        scored.slice(0, 6).map(r => `<div class="row"><span><strong style="color:var(--heading)">${esc(r.title)}</strong><br>
-          <span class="small">${r.subDone}/${r.subTotal} lessons${r.attempts ? ' · ' + r.attempts + ' answers' : ''}</span></span>
-          <span><span class="badge badge-pop ${r.pct < 40 ? 'red' : r.pct < 70 ? 'amber' : ''}" data-rb-num="${r.pct}" data-rb-suffix="%">0%</span>
-          <a class="btn btn-green btn-sm" href="/app/study?topic=${encodeURIComponent(r.title)}" data-link>Study</a></span></div>
-          <div class="bar"><i style="width:${r.pct}%"></i></div>`).join('');
-    });
-  }).catch(() => { const el = $('#readiness'); if (el) el.innerHTML = errorHTML('readiness'); });
+    } catch (e) {}
+  }).catch(() => {});
 }
 
 /* ---------------- Exam Ready planner ---------------- */
@@ -5788,6 +5723,22 @@ function viewOnboarding(d, redo) {
 }
 
 /* ---------------- account ---------------- */
+function weekXpCardHTML(d) {
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Today'];
+  const max = Math.max.apply(null, (d.activity || []).concat([10]));
+  const bars = (d.activity || []).map((v, i) => {
+    const h = Math.round((v / max) * 110) + 4;
+    return `<g><rect class="rb-evil-bar" style="--i:${i}" x="${18 + i * 52}" y="${130 - h}" width="34" height="${h}" rx="8" fill="${i === 6 ? 'url(#rbXpGrad)' : 'url(#rbXpPattern)'}"/>
+      <text x="${35 + i * 52}" y="150" text-anchor="middle" font-size="12" fill="currentColor">${days[i]}</text>
+      <text x="${35 + i * 52}" y="${122 - h}" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">${v}</text></g>`;
+  }).join('');
+  return `<div class="card rb-board-card rb-evil-card"><h2>Progress this week (XP)</h2>
+    <svg class="rb-evil-chart" viewBox="0 0 390 160" width="100%" role="img" aria-label="XP earned each day this week"><defs>
+      <linearGradient id="rbXpGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#15803d"/></linearGradient>
+      <pattern id="rbXpPattern" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="rgba(120,120,128,.28)"/><rect width="3" height="7" fill="rgba(120,120,128,.5)"/></pattern>
+    </defs>${bars}</svg>
+    <p class="small">${(d.activity || []).some(v => v > 0) ? 'Earn XP from flashcards, lessons and quizzes.' : 'No XP yet this week — study anything and these bars grow with your real XP.'}</p></div>`;
+}
 function viewAccount(main, u, d) {
   ensureData(d);
   const bu = backendOn() && Backend.user ? Backend.user() : null;
@@ -5841,6 +5792,8 @@ function viewAccount(main, u, d) {
           <p class="mt"><button class="btn btn-green" type="submit">Change password</button></p>
         </form>
       </div>
+      ${weekXpCardHTML(d)}
+      ${reminderCardHTML(d)}
       ${pwaInstallCardHTML()}
       <div class="card"><h2>Log out &amp; delete</h2>
         <p class="btn-row"><button class="btn btn-ghost" id="a-logout">Log out</button></p>
@@ -5866,6 +5819,7 @@ function viewAccount(main, u, d) {
     });
   }
   wirePwaInstallCard(main);
+  wireReminderCard(main, d);
   rbPwToggle($('#a-pass')); rbPwToggle($('#a-pass2'));
   $('#name-form').onsubmit = async e => {
     e.preventDefault();

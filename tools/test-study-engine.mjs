@@ -130,15 +130,45 @@ await ok('auth signup renders form', async () => {
   assert.match(appEl.innerHTML, /f-name/);
   assert.match(appEl.innerHTML, /Everything free/);
 });
-await ok('dashboard renders jump/daily/path', async () => {
+await ok('dashboard decluttered: hero/today/stats only', async () => {
   ALL_HTML.length = 0;
   boot('/app', '', true);
-  await tick(); await tick(); await tick();
+  await tick(); await tick(); await tick(); await tick();
   const all = ALL_HTML.join('\n');
   assert.match(all, /Daily quest/);
-  assert.match(all, /Your subject path/);
   assert.match(all, /Start studying|Jump back in/);
-  assert.match(all, /Unit 1: Exploring Business/);
+  assert.match(all, /Today plan/);
+  assert.match(all, /Business/);
+  for (const gone of [/Your subject path/, /Readiness by unit/,
+      /Progress this week/, /Your decks/, /Exam plan/, /Daily reminder/,
+      /My account/, /Install the ReviseAI app/]) {
+    assert.ok(!gone.test(all), 'dashboard still shows ' + gone);
+  }
+});
+await ok('bottom nav fixed outside app-shell, sessions hide it', async () => {
+  const css = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
+  assert.match(css, /\.bottom-nav\{position:fixed/);
+  assert.match(css, /safe-area-inset-bottom/);
+  assert.match(css, /\.app-shell\.is-session ~ \.bottom-nav/);
+  assert.ok(!/html,body\{overflow-x:hidden\}/.test(css),
+    'overflow-x:hidden breaks fixed nav on iOS');
+  const shell = appSrc.indexOf('class="app-shell');
+  const nav = appSrc.indexOf('<nav class="bottom-nav"');
+  const mainClose = appSrc.indexOf('<main class="main page-in"');
+  assert.ok(shell > -1 && nav > mainClose, 'nav after main');
+  assert.ok(appSrc.slice(mainClose, nav).includes('</div>\n  </div>'),
+    'app-shell closed before bottom nav');
+  ALL_HTML.length = 0;
+  boot('/app/learn', '', true);
+  await tick(); await tick(); await tick();
+  assert.match(ALL_HTML.join('\n'), /Unit 1: Exploring Business/,
+    'subject path units live in Learn');
+  ALL_HTML.length = 0;
+  boot('/app/account', '', true);
+  await tick(); await tick();
+  const acct = ALL_HTML.join('\n');
+  assert.match(acct, /Daily reminder/, 'reminder moved to Account');
+  assert.match(acct, /Progress this week/, 'week XP moved to Account');
 });
 await ok('landing renders', async () => {
   const { appEl } = boot('/', '', false);
@@ -382,7 +412,6 @@ await ok('diagnostic/today/cram/reminders/lesson-gate wiring present', async () 
   boot('/app', '', true);
   await tick(); await tick(); await tick(); await tick();
   assert.match(ALL_HTML.join('\n'), /Today plan/);
-  assert.match(ALL_HTML.join('\n'), /Daily reminder/);
 });
 
 await ok('blank topics recovered in shipped data (Business)', () => {

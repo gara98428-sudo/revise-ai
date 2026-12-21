@@ -499,7 +499,7 @@ html[data-theme="dark"]{
   --rb-glass-shadow:0 8px 32px -8px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.12);
   --rb-green-d:#3ed06c; --rb-focus:#3ed06c;
 }
-html,body{overflow-x:hidden}
+html,body{overflow-x:clip}
 body{font-family:Nunito,-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;
   -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 h1{letter-spacing:-.022em;line-height:1.05}
@@ -596,10 +596,10 @@ html[data-theme="dark"] .rb-grad-text{background:linear-gradient(100deg,#3ed06c,
 .rb-rot-line{margin-top:20px;font-size:clamp(20px,2.4vw,26px);font-weight:700;letter-spacing:-.01em;
   color:var(--heading);display:flex;gap:.35em;flex-wrap:wrap;align-items:baseline}
 .rb-rot{display:inline-block;min-width:5.4em;color:var(--rb-green-d)}
-.rb-rot b{display:inline-block;font-weight:800;transition:transform .45s var(--rb-ease),opacity .45s}
+.rb-rot b{display:inline-block;font-weight:800;opacity:1;transition:transform .45s var(--rb-ease),opacity .45s}
 .rb-rot b.rb-out{transform:rotateX(80deg) translateY(-.3em);opacity:0}
 .rb-rot b.rb-in{animation:rb-rot-in .45s var(--rb-ease)}
-@keyframes rb-rot-in{from{transform:rotateX(-80deg) translateY(.3em);opacity:0}}
+@keyframes rb-rot-in{from{transform:rotateX(-80deg) translateY(.3em);opacity:0}to{transform:none;opacity:1}}
 .mascot-zone::before{display:none}
 .mascot-zone{display:flex;flex-direction:column;align-items:center;gap:18px}
 .mascot-zone img{width:min(300px,72vw);border-radius:36px;border:3px solid var(--card);
@@ -914,7 +914,7 @@ html[data-theme="dark"] .rb-tab-pill{background:rgba(48,196,94,.18)}
 .rb-flip.rb-swipe-learn .rb-face{border-color:var(--red)}
 .rb-flip.rb-throw-r,.rb-flip.rb-grade-good{transform:scale(.97);opacity:.35;border-radius:18px;box-shadow:0 0 0 2px var(--primary)}
 .rb-flip.rb-throw-l,.rb-flip.rb-grade-bad{transform:scale(.97);opacity:.35;border-radius:18px;box-shadow:0 0 0 2px var(--red)}
-html,body{overflow-x:hidden}
+html,body{overflow-x:clip}
 .rb-grade{transition:transform .12s var(--rb-press),background-color .25s ease,color .25s ease}
 .rb-grade-hit{transform:scale(1.06)}
 /* 6. Quiz reveal + feedback */
@@ -1507,3 +1507,43 @@ details.rb-faq[open] summary::after{transform:rotate(45deg)}
 .pwa-steps{line-height:1.6;padding-left:22px}
 html.pwa-standalone .app-shell{padding-top:env(safe-area-inset-top)}
 @media (prefers-reduced-motion:reduce){.pwa-sheet-backdrop{transition:none}}
+
+/* ================================================================
+   Fixed tab bar + decluttered dashboard (21 Dec 2026)
+   Bottom nav now lives OUTSIDE .app-shell (animated/transformed
+   ancestors break position:fixed on iOS) and is always visible
+   on hub pages; hidden only in full-screen sessions.
+   ================================================================ */
+.bottom-nav{position:fixed;left:12px;right:12px;
+  bottom:calc(10px + env(safe-area-inset-bottom));z-index:60;
+  display:flex;justify-content:space-around;border-radius:28px;padding:8px;
+  background:color-mix(in srgb,var(--card) 82%,transparent);
+  border:1px solid var(--rb-glass-border,var(--border));
+  box-shadow:0 12px 32px -12px rgba(16,24,40,.35);
+  -webkit-backdrop-filter:blur(22px) saturate(1.6);
+  backdrop-filter:blur(22px) saturate(1.6)}
+@media(min-width:900px){.bottom-nav{display:none}}
+.app-shell.is-session ~ .bottom-nav,
+.app-shell.is-session ~ .more-sheet,
+.app-shell.is-session ~ .rb-backdrop{display:none!important}
+.more-sheet{z-index:65}
+.rb-backdrop{z-index:64}
+.main{padding-bottom:calc(118px + env(safe-area-inset-bottom))}
+@media(min-width:900px){.main{padding-bottom:60px}}
+.app-shell.is-session .main{padding-bottom:56px}
+/* compact dashboard */
+.stats-compact{grid-template-columns:repeat(4,1fr);gap:10px}
+.stats-compact .stat{padding:14px 6px}
+.stats-compact .num{font-size:24px}
+.stats-compact .lbl{font-size:10px}
+@media(max-width:420px){.stats-compact .num{font-size:20px}}
+.today-card h2{margin-bottom:4px}
+.today-row{gap:10px;padding:10px 0}
+.today-meta{flex:1;min-width:0;display:flex;flex-direction:column}
+.today-meta .small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.today-row .btn{flex:0 0 auto}
+.install-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin-top:16px;padding:12px 16px;border-radius:20px;font-size:14px;
+  background:color-mix(in srgb,var(--card) 88%,transparent);
+  border:1px solid var(--rb-glass-border,var(--border))}
+.install-banner .btn-row{margin:0;flex:0 0 auto;flex-wrap:nowrap}
