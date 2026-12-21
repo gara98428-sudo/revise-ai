@@ -1490,3 +1490,7 @@ details.rb-faq[open] summary::after{transform:rotate(45deg)}
   .rb-motionsites-hero .rb-swap,.rb-uiarc-donut .rb-ring-fg{transition:none!important}
   .rb-motionsites-hero .mascot-zone img,.rb-motionsites-hero .rb-swap{transform:none}
 }
+
+/* Roadmap 21 Dec 2026: why-feedback + reminders */
+.se-why{margin:10px 0;padding:10px 14px;border-left:3px solid var(--primary,#16a34a);background:rgba(22,163,74,.08);border-radius:0 12px 12px 0;font-size:14px;line-height:1.5}
+#reminder-card input[type=time]{width:auto;display:inline-block}

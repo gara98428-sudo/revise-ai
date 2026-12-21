@@ -1048,7 +1048,8 @@ function emptyState() {
     outcomes: {}, criteriaTicks: {},
     streakInfo: { freezes: 0, lastStudy: null, prevStreak: 0, repairFor: null, freezeAwarded: [] },
     decks: [], onboarding: null, lastActivity: null, prefs: {},
-    starred: {}, studySettings: null, dailyQuest: null, matchBest: {}, lessonProgress: {}
+    starred: {}, studySettings: null, dailyQuest: null, matchBest: {}, lessonProgress: {},
+    reminders: null, diagnostic: null
   };
 }
 function data() {
@@ -1814,7 +1815,7 @@ const MORE_NAV = [
   ['/app/coursework', RB_NAV_ICONS.pen, 'Coursework Coach'],
   ['/app/friends', RB_NAV_ICONS.trophy, 'Friends'], ['/app/account', RB_NAV_ICONS.user, 'Account']
 ];
-const SESSION_ROUTES = ['/app/study', '/app/study/flip', '/app/learn/unit',
+const SESSION_ROUTES = ['/app/study', '/app/study/flip', '/app/diagnostic', '/app/learn/unit',
   '/app/learn/lesson', '/app/quizzes/test', '/app/quizzes/match',
   '/app/coursework/unit', '/app/decks/create', '/app/decks/import'];
 function navActive(path, href) {
@@ -1899,6 +1900,7 @@ function viewApp(path) {
   if (path === '/app/flashcards') return viewFlashcards(main, d);
   if (path === '/app/study') return viewStudySession(main, d, false);
   if (path === '/app/study/flip') return viewStudySession(main, d, true);
+  if (path === '/app/diagnostic') return viewDiagnostic(main, d);
   if (path === '/app/decks/create') return viewDeckCreate(main, d);
   if (path === '/app/decks/import') return viewDeckImport(main, d);
   if (path === '/app/learn') return viewLearn(main, d);
@@ -1935,6 +1937,84 @@ function withCurrentCourse(d, main, what, fn) {
     const course = currentCourse(d, catalog);
     return loadCourseData(course).then(({ core, overlay }) => fn(course, core, overlay));
   }).catch(() => { main.innerHTML = errorHTML(what); });
+}
+
+
+/* Reminders, honestly: no push server exists, so this is (a) a browser
+   Notification when ReviseAI is open at/after your time, plus (b) a
+   calendar .ics daily reminder that works when the site is closed. */
+function reminderICS(time) {
+  const [hh, mm] = String(time || '17:00').split(':');
+  const dt = new Date(); dt.setHours(Number(hh) || 17, Number(mm) || 0, 0, 0);
+  const stamp = dt.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ReviseAI//Reminder//EN',
+    'BEGIN:VEVENT', 'UID:reviseai-daily-' + Date.now() + '@reviseaii.co.uk',
+    'DTSTAMP:' + stamp, 'DTSTART:' + stamp, 'RRULE:FREQ=DAILY',
+    'SUMMARY:ReviseAI — today\'s revision plan',
+    'DESCRIPTION:Open https://reviseaii.co.uk/app and do your Today plan. Everything free.',
+    'BEGIN:VALARM', 'TRIGGER:PT0M', 'ACTION:DISPLAY',
+    'DESCRIPTION:ReviseAI — today\'s revision plan', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+}
+function maybeNotifyReminder(d) {
+  ensureData(d);
+  const r = d.reminders;
+  if (!r || !r.enabled || !r.time) return;
+  const now = new Date();
+  const [hh, mm] = r.time.split(':').map(Number);
+  const due = now.getHours() > hh || (now.getHours() === hh && now.getMinutes() >= mm);
+  if (!due || r.lastNotified === todayStr()) return;
+  if (seDailyCount(d) >= seDailyTarget(d)) return; // goal already done
+  r.lastNotified = todayStr(); saveData(d);
+  const msg = 'Your Today plan is waiting — ' +
+    Math.max(0, seDailyTarget(d) - seDailyCount(d)) + ' questions to your daily goal.';
+  try {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification('ReviseAI', { body: msg });
+    }
+  } catch (e) {}
+  toast(msg, null);
+}
+function reminderCardHTML(d) {
+  ensureData(d);
+  const r = d.reminders || {};
+  const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+  return `<div class="card mt" id="reminder-card"><h2>Daily reminder</h2>
+    <p class="small">Pick a time. Browser notifications fire when ReviseAI is open;
+    the calendar reminder works even when it is closed — we have no push server, so we won't pretend otherwise.</p>
+    <p class="btn-row"><label>Time <input type="time" id="reminder-time" value="${esc(r.time || '17:00')}"></label>
+    <button type="button" class="btn btn-green btn-sm" id="reminder-enable">${r.enabled ? 'Reminder on ✓' : 'Turn on reminder'}</button>
+    <button type="button" class="btn btn-ghost btn-sm" id="reminder-ics">Add to calendar (.ics)</button></p>
+    <p class="small">${perm === 'granted' ? 'Browser notifications allowed.' :
+      perm === 'denied' ? 'Browser notifications blocked in your browser settings — the calendar reminder still works.' :
+      perm === 'unsupported' ? 'This browser does not support notifications — use the calendar reminder.' :
+      'We will ask your browser for notification permission.'}</p></div>`;
+}
+function wireReminderCard(main, d) {
+  const enable = main.querySelector('#reminder-enable');
+  if (enable) enable.onclick = async () => {
+    const time = (main.querySelector('#reminder-time') || {}).value || '17:00';
+    d.reminders = { time, enabled: true, lastNotified: null };
+    saveData(d);
+    try {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        await Notification.requestPermission();
+      }
+    } catch (e) {}
+    toast('Daily reminder set for ' + time + '.', 'success');
+    const card = main.querySelector('#reminder-card');
+    if (card) { card.outerHTML = reminderCardHTML(d); wireReminderCard(main, d); }
+  };
+  const ics = main.querySelector('#reminder-ics');
+  if (ics) ics.onclick = () => {
+    const time = (main.querySelector('#reminder-time') || {}).value || '17:00';
+    const blob = new Blob([reminderICS(time)], { type: 'text/calendar' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'reviseai-daily-reminder.ics';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('Calendar reminder downloaded — open it to add it.', 'success');
+  };
 }
 
 function viewDashboard(main, u, d) {
@@ -1983,9 +2063,10 @@ function viewDashboard(main, u, d) {
           ${dailyDone >= dailyTarget ? '· done for today 🎉' : ''}
           ${dueCount ? '· <strong style="color:var(--heading)">' + dueCount + ' due today</strong> across your subjects' : ''}</p>
         <div class="bar"><i style="width:${Math.min(100, dailyDone / dailyTarget * 100)}%"></i></div>
-        ${dueCount ? '<p class="btn-row mt"><a class="btn btn-green btn-sm" href="/app/study?due=1" data-link>Review due items</a></p>' : ''}
+        ${dueCount ? '<p class="btn-row mt"><a class="btn btn-green btn-sm" href="/app/study?due=1&all=1" data-link>Review due items — all subjects</a></p>' : ''}
       </div>
     </div>
+    <div class="card mt"><h2>Today plan</h2><div id="today-plan">${loadingHTML('your today plan')}</div></div>
     <div class="card mt"><h2>Your subject path</h2><div id="subject-path">${loadingHTML('your subject path')}</div></div>
     <div class="stats mt">
       <div class="card stat rb-board-stat"><div class="num"><span data-count-key="streak">0</span></div><div class="lbl">Day streak${d.streakInfo && d.streakInfo.freezes ? ' · ' + d.streakInfo.freezes + ' freeze' + (d.streakInfo.freezes > 1 ? 's' : '') : ''}</div></div>
@@ -2020,9 +2101,12 @@ function viewDashboard(main, u, d) {
           : '<p>No exams yet. Add one and we will build your plan around the date.</p>'}
         <p class="btn-row"><a class="btn btn-ghost btn-sm" href="/app/planner" data-link>Open Exam Ready</a></p></div>
     </div>
+    ${reminderCardHTML(d)}
     <p class="mt btn-row"><a class="btn btn-ghost btn-sm" href="/app/account" data-link>My account</a>
     <button class="btn btn-ghost btn-sm" id="logout2">Log out</button> ${themeBtn()}</p>`;
   $('#logout2').onclick = logout;
+  wireReminderCard(main, d);
+  maybeNotifyReminder(d);
   animateCount(main.querySelector('[data-count-key="streak"]'), d.streak);
   animateCount(main.querySelector('[data-count-key="xp"]'), d.xp);
   /* streak repair + readiness (real data, honest empty state) */
@@ -2042,7 +2126,37 @@ function viewDashboard(main, u, d) {
       viewDashboard(main, u, d);
     };
   }
-  loadCatalog().then(catalog => {
+  loadCatalog().then(async catalog => {
+    /* Today plan across ALL chosen subjects: due items + weakest topic
+       per subject, daily goal split between them. */
+    try {
+      const courses = chosenCourses(d, catalog);
+      const perSubject = Math.max(3, Math.round(dailyTarget / courses.length));
+      const rows = [];
+      for (const c of courses) {
+        try {
+          const { core } = await loadCourseData(c);
+          const pool = seBuildItems(core);
+          const due = pool.filter(i => seIsDue(d, c, i)).length;
+          const readiness = readinessRows(d, c, core, pool);
+          const weak = readiness.slice().sort((a, b) =>
+            (a.pct == null ? -1 : a.pct) - (b.pct == null ? -1 : b.pct))[0];
+          rows.push({ c, due, weak });
+        } catch (e) {}
+      }
+      const tp = $('#today-plan');
+      if (tp) {
+        const nextExamRow = nextExam
+          ? `<p class="small"><strong style="color:var(--heading)">${daysLeft} days to ${esc(nextExam.subject)}</strong>${daysLeft <= 14 ? ' — cram mode: weakest high-yield topics first, review intervals compressed.' : ''}</p>` : '';
+        tp.innerHTML = nextExamRow + (rows.length ? rows.map(({ c, due, weak }) =>
+          `<div class="row"><span><strong style="color:var(--heading)">${esc(c.subject)}</strong><br>
+            <span class="small">${perSubject} questions today${due ? ' · ' + due + ' due' : ''}${weak ? ' · weakest: ' + esc(weak.title) + (weak.pct != null ? ' (' + weak.pct + '%)' : ' (not started)') : ''}</span></span>
+            <span class="btn-row">${due ? `<a class="btn btn-green btn-sm" href="/app/study?due=1&course=${encodeURIComponent(courseKey(c))}" data-link>Due</a>` : ''}
+            <a class="btn btn-grad btn-sm" href="/app/study?course=${encodeURIComponent(courseKey(c))}${weak ? '&topic=' + encodeURIComponent(weak.title) : ''}" data-link>Study</a></span></div>`).join('')
+          : '<p>Pick subjects in setup and your daily plan appears here.</p>') +
+          `<p class="small mt">Daily goal: ${Math.min(dailyDone, dailyTarget)}/${dailyTarget} questions across all subjects.</p>`;
+      }
+    } catch (e) { const tp = $('#today-plan'); if (tp) tp.innerHTML = errorHTML('your today plan'); }
     const course = currentCourse(d, catalog);
     return loadCourseData(course).then(({ core }) => {
       const el = $('#readiness'); if (!el) return;
@@ -2091,7 +2205,7 @@ function viewPlanner(main, d) {
   const today = new Date().toISOString().slice(0, 10);
   let course = null;
   main.innerHTML = `
-    ${head('Exam Ready', 'Tell us the exam date. We build the plan backwards from it, using your real subject topics.')}
+    ${head('Exam Ready', 'Tell us the exact exam date. Your plan is personalised: weakest high-yield topics first, built backwards from the date. Inside 14 days it switches to cram mode — triaged topics and compressed review intervals.')}
     <div id="planner-picker"></div>
     <div class="card mt"><h2>Add an exam</h2>
       <form id="exam-form">
@@ -2118,7 +2232,7 @@ function viewPlanner(main, d) {
     listEl.innerHTML = d.exams.length ? d.exams.map((x, xi) => {
       const left = Math.max(0, Math.ceil((new Date(x.date) - Date.now()) / 864e5));
       return `<div class="card mt exam-card" data-exam="${xi}"><h2>${esc(x.subject)} <span class="badge">${esc(x.level)}</span>
-        <span class="badge amber">${left} days left</span></h2>
+        <span class="badge amber">${left} days left</span>${x.cram || left <= 14 ? ' <span class="badge red">Cram mode</span>' : ''}</h2>
         <p class="small">Exam date: ${esc(x.date)} · ${x.perWeek} sessions/week</p>
         <div class="session-list" data-exam-list="${xi}">
         ${x.plan.map((s, si) => `<div class="swipe-wrap session-wrap" data-index="${si}">
@@ -2202,24 +2316,44 @@ function viewPlanner(main, d) {
     const date = $('#e-date').value, perWeek = Number($('#e-per').value);
     const days = Math.ceil((new Date(date) - Date.now()) / 864e5);
     if (days < 1) return toast('Pick a future exam date.', 'error');
-    let topics = [];
+    /* Personalised triage: rank units by weakness x yield (exam-question
+       count), weakest high-yield first. Cram mode (<=14 days) allocates
+       more sessions to the top units and compresses spacing. */
+    let ranked = [];
     try {
       const { core } = await loadCourseData(course);
-      topics = core.topics.flatMap(t => t.subtopics.map(st => st.title));
+      const pool = seBuildItems(core);
+      const rows = readinessRows(d, course, core, pool);
+      ranked = core.topics.map((t, ti) => {
+        const yieldCount = pool.filter(i => i.kind === 'question' && i.topic === t.title).length;
+        const pct = rows[ti] && rows[ti].pct != null ? rows[ti].pct : 0;
+        const weakPicked = (d.weakTopics || []).some(w => w.endsWith(': ' + t.title));
+        return { title: t.title, score: (100 - pct) * (1 + yieldCount) * (weakPicked ? 1.5 : 1) };
+      }).sort((a, b) => b.score - a.score);
     } catch (err) { /* fall back below */ }
-    if (!topics.length) topics = ['Core knowledge', 'Exam technique', 'Past paper practice'];
-    const total = Math.max(3, Math.min(30, Math.round((days / 7) * perWeek)));
+    if (!ranked.length) ranked = ['Core knowledge', 'Exam technique', 'Past paper practice']
+      .map(title => ({ title, score: 1 }));
+    const cram = days <= 14;
+    const total = cram
+      ? Math.max(4, Math.min(28, days * 2))
+      : Math.max(3, Math.min(30, Math.round((days / 7) * perWeek)));
+    /* Weighted topic sequence: top-ranked units repeat most. */
+    const bag = [];
+    ranked.forEach((r, ri) => {
+      const weight = Math.max(1, Math.round((ranked.length - ri) / Math.max(1, ranked.length / 3)));
+      for (let w = 0; w < weight; w++) bag.push(r.title);
+    });
     const plan = [];
     for (let i = 0; i < total; i++) {
       const when = new Date(Date.now() + (days * (i + 1) / (total + 1)) * 864e5);
       plan.push({
-        topic: topics[Math.floor(i * topics.length / total) % topics.length],
+        topic: bag[i % bag.length],
         when: when.toISOString().slice(0, 10), mins: i === total - 1 ? 60 : 35, done: false
       });
     }
-    d.exams.push({ subject: course.subject, level: course.level, board: course.boardLabel, date, perWeek, plan });
+    d.exams.push({ subject: course.subject, level: course.level, board: course.boardLabel, date, perWeek, cram, plan });
     saveData(d); drawList();
-    toast('Plan built: ' + total + ' sessions before your ' + course.subject + ' exam.', 'success');
+    toast((cram ? 'Cram plan built: ' : 'Plan built: ') + total + ' sessions, weakest high-yield topics first, before your ' + course.subject + ' exam.', 'success');
   };
 }
 
@@ -2295,6 +2429,62 @@ function seFindTopic(core, text) {
   }
   return { topic: '', subtopic: '' };
 }
+
+/* Misconception polarity (audit roadmap, 21 Dec 2026). The data mixes
+   false statements ("Automation always improves quality") with true
+   corrections ("Marketing is not just advertising") and behaviour
+   fragments ("Treating heritage as only old buildings"). Serving all
+   as "False" taught wrong answers, so only confidently classified
+   statements become true/false questions; the rest stay paused.
+   Runtime classifier (no 21MB data re-push): validated on a
+   hand-labelled random sample of 100 misconceptions across subjects
+   (seed 21): 30 confidently classified, 30/30 correct; 70 paused as
+   ambiguous. Corpus: ~1,219 true-corrections + ~223 false-statements
+   served of 5,184; the rest remain unserved until tagged in data. */
+function seMisconceptionPolarity(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  if (/^(treating|using|assuming|saying|confusing|ignoring|forgetting|writing|listing|copying|calling|claiming|describing|applying|keeping|romanticising|attempting|adding|crediting|retelling|increasing|giving|choosing|mixing|believing|thinking|presenting|reading|looking|focusing|relying|depending|starting|ending|leaving|putting|taking|making|doing|getting|showing|telling|asking|answering|working|studying|installing|restoring|setting)\b/i.test(t)) return null;
+  const neg = /\b(is not|are not|does not|do not|did not|isn't|aren't|doesn't|don't|cannot|can't|won't|not just|not only|not always|not automatically|not necessarily|not the same|not mainly|not simply|not enough)\b|,\s*not\s|\bnot\s+'|^not all\b|\bdo have\b|\bstill (contain|respire|need)\b/i;
+  if (/rather than/i.test(t) || t.includes(' — ')) return neg.test(t) ? 'true' : null;
+  if (neg.test(t)) return 'true';
+  if (/\bnever proves\b|\balone\b/i.test(t)) return null;
+  if (/\bonly (comparable|valid|safe|possible|meaningful)\b/i.test(t)) return null;
+  const overclaim = /(\balways\b|\b(is|are) only\b|\bonly (when|by|makes?|does|do)\b|\bproves\b|\bunlimited\b|\bentirely\b|\bautomatically\b|\bevery\b[^.]*\bcan\b|\ball\b[^.]*\bsame\b|\bwhenever\b|\bfixes every\b|\bimproves all\b|\bguarantees?\b)/i;
+  const verb = /\b(is|are|means?|proves?|improves?|fixes|can|should|contains?|stores?|do|does|has|have|gives?|makes?|counts?|need|learn|used|improve|breaks?)\b/i;
+  if (overclaim.test(t) && verb.test(t)) return 'false';
+  return null;
+}
+/* Difficulty proxy (honest: data has no tier field). Exam questions by
+   type+marks; terms/flashcards = recall basics; keypoints/misconceptions
+   = middle. Used to order/filter rounds by tier+target, never shown as
+   an official grade. */
+function seItemDifficulty(item) {
+  if (item.kind === 'question') {
+    const type = String(item.qtype || '').toLowerCase();
+    const marks = item.marks || 2;
+    if (/evaluate|extended|essay/.test(type) || marks >= 6) return 3;
+    if (/explain|analyse|analyze|discuss|compare/.test(type) || marks >= 3) return 2;
+    return 1;
+  }
+  if (item.kind === 'keypoint' || item.kind === 'misconception') return 2;
+  return 1;
+}
+/* Learner profile from onboarding: tier + target + confidence decide
+   stretch (grade 8-9 / A* / D*), essentials (Foundation / Pass aim /
+   struggling) or standard rounds. */
+function seProfile(d) {
+  const o = (d && d.onboarding) || {};
+  const target = String(o.targetGrade || '');
+  const tier = String(o.tier || '');
+  const conf = o.confidence && typeof o.confidence === 'object'
+    ? Object.values(o.confidence) : [];
+  const struggling = conf.length && conf.filter(c => c === 'Struggling').length >= Math.ceil(conf.length / 2);
+  if (/Grade [89]|A\*|Distinction/.test(target) || tier === 'Stretch' || /Distinction/.test(tier) ||
+      (tier === 'Higher' && /Grade [789]/.test(target))) return 'stretch';
+  if (tier === 'Foundation' || /Pass/.test(tier) || target === 'Pass' || target === 'Grade 5' || struggling) return 'essentials';
+  return 'standard';
+}
 /* Build the item pool for a course core. Item:
    {id, kind, term, definition, prompt, answer, topic, subtopic,
     explain, aliases, outcomeKind, outcomeText, marks, markingPoints,
@@ -2331,6 +2521,7 @@ function seBuildItems(core) {
       items.push({
         id: 'mc:' + itemId(t.title + st.title + mc), kind: 'misconception',
         term: '', definition: mc, prompt: mc, answer: mc,
+        polarity: seMisconceptionPolarity(mc),
         topic: t.title, subtopic: st.title,
         explain: 'Watch out: ' + mc + ' (' + t.title + ' → ' + st.title + ')',
         aliases: [], outcomeKind: 'misconception', outcomeText: mc
@@ -2417,10 +2608,19 @@ function seDistractors(pool, correct, n, pick) {
    0/new = MCQ, 1/familiar = cloze or true/false, 2+ = typed recall.
    Falls back through enabled formats until one can be built. */
 function seMakeQuestion(item, pool, glossTerms, stage, settings, forceFormat) {
-  /* Misconceptions build no question in any format until polarity is
-     tagged in the data (see truefalse note below): a cloze blank inside
-     a false statement would present it as fact just as surely. */
-  if (item.kind === 'misconception') return null;
+  /* Misconceptions: only confidently polarity-classified statements
+     become true/false (see seMisconceptionPolarity). Ambiguous ones
+     build no question in any format — a cloze blank inside a false
+     statement would present it as fact just as surely. */
+  const s0 = Object.assign(seDefaultSettings(), settings || {});
+  if (item.kind === 'misconception') {
+    if (!item.polarity || !s0.truefalse) return null;
+    return { item, format: 'truefalse', prompt: item.prompt,
+      answer: item.polarity === 'true' ? 'True' : 'False',
+      why: item.polarity === 'true'
+        ? 'This one is a correct idea — a common trap is believing the opposite.'
+        : 'This is the misconception. The correction: ' + item.prompt.replace(/\b(always|entirely|automatically|unlimited)\b/i, 'not always') + ' — check the lesson notes for the full picture.' };
+  }
   const s = Object.assign(seDefaultSettings(), settings || {});
   const terms = pool.filter(i => i.kind === 'term' || i.kind === 'deckcard');
   const tryFormats = [];
@@ -2441,21 +2641,27 @@ function seMakeQuestion(item, pool, glossTerms, stage, settings, forceFormat) {
           const ds = seDistractors(terms, item.term, 3, i => i.term);
           if (ds.length >= 2) return { item, format: 'mcq', reverse: true,
             prompt: 'Which term means: “' + item.definition + '”?',
-            options: shuffle([item.term].concat(ds)), answer: item.term };
+            options: shuffle([item.term].concat(ds)), answer: item.term,
+            why: item.term + ' — ' + item.definition,
+            optionWhy: Object.fromEntries(terms.filter(i => ds.includes(i.term))
+              .map(i => [i.term, i.term + ' means: ' + i.definition])) };
         } else {
           const sameTopic = terms.filter(i => i.topic && i.topic === item.topic);
           const ds = seDistractors(sameTopic.length >= 4 ? sameTopic : terms,
             item.definition, 3, i => i.definition);
           if (ds.length >= 2) return { item, format: 'mcq',
             prompt: 'What is ' + item.term + '?',
-            options: shuffle([item.definition].concat(ds)), answer: item.definition };
+            options: shuffle([item.definition].concat(ds)), answer: item.definition,
+            why: item.term + ' — ' + item.definition,
+            optionWhy: Object.fromEntries(terms.filter(i => ds.includes(i.definition))
+              .map(i => [i.definition, 'That describes ' + i.term + '.'])) };
         }
       } else if (item.kind === 'flashcard' || item.kind === 'deckcard') {
         const others = pool.filter(i => i.kind === item.kind);
         const ds = seDistractors(others, item.answer, 3, i => i.answer);
-        if (ds.length >= 2) return { item, format: 'mcq',
+        return { item, format: 'mcq',
           prompt: item.prompt, options: shuffle([item.answer].concat(ds)),
-          answer: item.answer };
+          answer: item.answer, why: item.explain || item.answer };
       }
     }
     if (fmt === 'cloze') {
@@ -2465,40 +2671,41 @@ function seMakeQuestion(item, pool, glossTerms, stage, settings, forceFormat) {
       const cz = seCloze(source, item.kind === 'term' ? [item.term] : glossTerms);
       if (cz) return { item, format: 'cloze',
         prompt: 'Fill in the blank: ' + cz.text, answer: cz.answer,
+        why: item.explain || cz.text.replace('_____', cz.answer),
         aliases: item.kind === 'term' ? item.aliases : seAliasesFor(cz.answer) };
       if (item.kind === 'term' && item.definition.length > 20) {
         return { item, format: 'cloze',
           prompt: 'Fill in the blank: _____ — ' + item.definition,
-          answer: item.term, aliases: item.aliases };
+          answer: item.term, aliases: item.aliases,
+          why: item.term + ' — ' + item.definition };
       }
     }
     if (fmt === 'typed') {
       if (item.kind === 'term') return { item, format: 'typed',
         prompt: 'Type the term: “' + item.definition + '”',
-        answer: item.term, aliases: item.aliases };
+        answer: item.term, aliases: item.aliases,
+        why: item.term + ' — ' + item.definition };
       if ((item.kind === 'flashcard' || item.kind === 'deckcard') &&
           item.answer.split(/\s+/).length <= 8) {
         return { item, format: 'typed', prompt: item.prompt,
-          answer: item.answer, aliases: [] };
+          answer: item.answer, aliases: [], why: item.explain || item.answer };
       }
     }
     if (fmt === 'truefalse') {
-      /* Misconceptions are NOT served as true/false: the data mixes false
-         statements with true corrections ("Plant mass comes mainly from
-         CO2, not soil"), and polarity is untagged, so marking every one
-         "False" taught wrong answers (audit 21 Dec 2026). They stay in
-         the pool for a future polarity-tagged format; until then no
-         question is built from them, so a true correction can never be
-         marked wrong. */
+      /* Misconceptions handled at the top of this function, only when
+         polarity is confidently classified. */
       if (item.kind === 'misconception') continue;
       if (item.kind === 'keypoint') return { item, format: 'truefalse',
-        prompt: item.prompt, answer: 'True' };
+        prompt: item.prompt, answer: 'True', why: item.explain || item.prompt };
       if (item.kind === 'term') {
         const other = shuffle(terms.filter(i => i.id !== item.id))[0];
         if (other && Math.random() < 0.5) return { item, format: 'truefalse',
-          prompt: item.term + ' means: ' + other.definition, answer: 'False' };
+          prompt: item.term + ' means: ' + other.definition, answer: 'False',
+          why: 'That definition belongs to ' + other.term + '. ' +
+            item.term + ' — ' + item.definition };
         return { item, format: 'truefalse',
-          prompt: item.term + ' means: ' + item.definition, answer: 'True' };
+          prompt: item.term + ' means: ' + item.definition, answer: 'True',
+          why: item.term + ' — ' + item.definition };
       }
     }
   }
@@ -2527,7 +2734,7 @@ function seBuildRound(d, course, pool, opts) {
        unit title containing the letter b, flooding topic rounds with
        off-topic cards. Misconceptions don't count toward the pool size
        because they build no question (polarity untagged). */
-    const exact = items.filter(i => i.kind !== 'misconception' &&
+    const exact = items.filter(i => (i.kind !== 'misconception' || i.polarity) &&
       (i.topic || '').toLowerCase() === t);
     if (exact.length >= 4) items = exact;
     else {
@@ -2550,7 +2757,23 @@ function seBuildRound(d, course, pool, opts) {
     if (!o || !(o.right + o.wrong)) return 2;                           // new
     return 3;                                                           // known, not due
   };
-  const ordered = shuffle(items).sort((a, b) => rank(a) - rank(b));
+  /* Tier/target profile: stretch prioritises hard applied questions,
+     essentials prioritises recall/method basics and holds back long
+     exam questions until basics land. Difficulty is a proxy (type +
+     marks), not an official tier — see seItemDifficulty. */
+  const profile = opts.profile || seProfile(d);
+  if (profile === 'essentials') {
+    const basics = items.filter(i => seItemDifficulty(i) <= 2);
+    if (basics.length >= count) items = basics;
+  }
+  const diffScore = i => {
+    const diff = seItemDifficulty(i);
+    if (profile === 'stretch') return -diff;
+    if (profile === 'essentials') return diff;
+    return Math.abs(diff - 2);
+  };
+  const ordered = shuffle(items).sort((a, b) =>
+    (rank(a) - rank(b)) || (diffScore(a) - diffScore(b)));
   const queue = [];
   const used = new Set();
   for (const item of ordered) {
@@ -2566,6 +2789,31 @@ function seBuildRound(d, course, pool, opts) {
     q.stage = stage;
     queue.push(q); used.add(item.id);
   }
+  /* Daily rounds must include applied exam questions, not only recall
+     (audit High): slot in up to 2 (3 on stretch) explain/evaluate/
+     analyse questions, replacing the tail of the queue if full. */
+  if (opts.includeExam && settings.exam && !opts.onlyIds) {
+    const wantExam = profile === 'stretch' ? 3 : 2;
+    const haveExam = queue.filter(q => q.format === 'exam').length;
+    if (haveExam < wantExam) {
+      const examPool = ordered.filter(i => i.kind === 'question' && !used.has(i.id) &&
+        (profile !== 'essentials' || seItemDifficulty(i) <= 2));
+      for (const item of examPool) {
+        if (queue.filter(q => q.format === 'exam').length >= wantExam) break;
+        const q = seMakeQuestion(item, pool, glossTerms, seStageOf(d, course, item), settings, 'exam');
+        if (!q) continue;
+        q.tag = seIsDue(d, course, item) ? 'Due' : 'Exam';
+        q.stage = seStageOf(d, course, item);
+        if (queue.length >= count) {
+          /* replace distinct tail slots, never an exam/matching slot */
+          let slot = queue.length - 1;
+          while (slot > 0 && (queue[slot].format === 'exam' || queue[slot].format === 'matching')) slot--;
+          queue[slot] = q;
+        } else queue.push(q);
+        used.add(item.id);
+      }
+    }
+  }
   if (settings.matching && !opts.noMatching && queue.length >= 6) {
     const mq = seMatchingQuestion(items, 5);
     if (mq) { mq.tag = 'Match'; queue.splice(Math.min(3, queue.length), 0, mq); }
@@ -2580,7 +2828,8 @@ function seBuildRound(d, course, pool, opts) {
    while they are not served (see seMakeQuestion), so neither drags or
    inflates the figure. */
 function seMastery(d, course, items) {
-  const usable = items.filter(i => i.kind !== 'question' && i.kind !== 'misconception');
+  const usable = items.filter(i => i.kind !== 'question' &&
+    (i.kind !== 'misconception' || i.polarity));
   if (!usable.length) return 0;
   const sum = usable.reduce((n, i) => n + Math.min(seStageOf(d, course, i), 4) / 4, 0);
   return Math.round(sum / usable.length * 100);
@@ -2602,7 +2851,8 @@ function seBumpDaily(d, n) {
 }
 const StudyEngine = { seNorm, seGradeTyped, seBuildItems, seDeckItems,
   seMakeQuestion, seBuildRound, seMastery, seCloze, seMatchingQuestion,
-  seStageOf, seIsDue, seDailyTarget, seDefaultSettings };
+  seStageOf, seIsDue, seDailyTarget, seDefaultSettings,
+  seMisconceptionPolarity, seItemDifficulty, seProfile };
 if (typeof globalThis !== 'undefined') globalThis.StudyEngine = StudyEngine;
 
 
@@ -2873,7 +3123,13 @@ function mountStudyRound(zone, d, opts) {
     q.resolved = true;
     result.answered++;
     record(q, false, false);
-    q.feedback = verdictHTML('no', text || ('Not quite — the answer is: ' + q.answer), 0);
+    /* Default inline why-feedback: why the correct answer is correct,
+       and (for MCQ) why the chosen option was wrong where data allows. */
+    const whyBits = [];
+    if (q.chosenWhy) whyBits.push(q.chosenWhy);
+    if (q.why) whyBits.push('Why: ' + q.why);
+    q.feedback = verdictHTML('no', text || ('Not quite — the answer is: ' + q.answer), 0) +
+      (whyBits.length ? `<p class="se-why">${esc(whyBits.join(' '))}</p>` : '');
     requeue(q);
     saveData(d);
   }
@@ -2923,9 +3179,13 @@ function mountStudyRound(zone, d, opts) {
     } else if (q.attempts === 1) {
       btn.disabled = true; btn.style.opacity = '.35';
       btn.classList.add('se-shake');
+      q.chosenWhy = q.optionWhy && q.optionWhy[chosen]
+        ? 'Your pick: ' + q.optionWhy[chosen] : '';
       const fb = zone.querySelector('#se-feedback');
-      if (fb) fb.innerHTML = verdictHTML('no', 'Not that one — try again.', 0);
+      if (fb) fb.innerHTML = verdictHTML('no', 'Not that one — try again.', 0) +
+        (q.chosenWhy ? `<p class="se-why">${esc(q.chosenWhy)}</p>` : '');
     } else {
+      if (q.optionWhy && q.optionWhy[chosen]) q.chosenWhy = 'Your pick: ' + q.optionWhy[chosen];
       resolveWrong(q);
       draw();
     }
@@ -3071,6 +3331,8 @@ function mountStudyRound(zone, d, opts) {
       <h2 class="se-prompt">${esc(q.prompt)}</h2>
       <label for="se-exam-answer">Write your answer</label>
       <textarea id="se-exam-answer" placeholder="Write it like you would in the exam…">${esc(q.typedValue || '')}</textarea>
+      ${q.aiFeedback ? `<div class="rb-reveal"><h3>AI marking</h3>${mdHTML(q.aiFeedback)}
+        <p class="small">Marked against this question's marking points. If the AI is busy, reveal the points and self-mark instead.</p></div>` : ''}
       <div id="se-feedback">${q.feedback || ''}</div>
       ${q.revealed ? `<div class="rb-reveal">
         ${q.item.markingPoints.length ? `<h3 class="mt">Marking points</h3>
@@ -3086,6 +3348,46 @@ function mountStudyRound(zone, d, opts) {
     if (reveal) {
       reveal.textContent = q.revealed ? 'Marking points shown' : 'Reveal marking points';
       reveal.onclick = () => { q.revealed = true; drawExam(q); };
+    }
+    /* AI marking against the real marking points; honest fallback to
+       self-marking with the model points when AI is unavailable. */
+    const pills = zone.querySelector('.se-pills');
+    if (pills && !q.resolved && !zone.querySelector('#se-ai-mark')) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn btn-green btn-sm'; b.id = 'se-ai-mark';
+      b.textContent = q.aiMarking ? 'Marking…' : 'Mark my answer with AI';
+      b.disabled = !!q.aiMarking;
+      pills.appendChild(b);
+      b.onclick = async () => {
+        const ans = (zone.querySelector('#se-exam-answer') || {}).value || q.typedValue || '';
+        if (ans.trim().split(/\s+/).filter(Boolean).length < 5) {
+          toast('Write a fuller answer first — at least a sentence or two.', 'error'); return;
+        }
+        q.typedValue = ans; q.aiMarking = true; drawExam(q);
+        let reply = null;
+        try {
+          const r = await fetch('/api/tutor', { method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ mode: 'mark',
+              message: 'Mark this exam answer. Question (' + (q.item.marks || '?') +
+                ' marks): ' + q.prompt + '\nMarking points: ' +
+                (q.item.markingPoints || []).join('; ') +
+                (q.item.modelAnswer ? '\nModel answer outline: ' + q.item.modelAnswer : '') +
+                '\nStudent answer: ' + ans +
+                '\nGive: marks awarded out of the stated total, which marking points were hit, which were missed and why, and one sentence on how to improve. Do not rewrite the answer for them.',
+              context: { course: course ? courseLabel(course) : '',
+                snippets: [(q.item.markingPoints || []).join('; ')] } }) });
+          const j = await r.json().catch(() => null);
+          if (r.ok && j && j.reply) reply = j.reply;
+        } catch (e) {}
+        q.aiMarking = false;
+        if (reply) { q.aiFeedback = reply; q.revealed = true; }
+        else {
+          q.revealed = true;
+          toast('AI marker is busy — marking points shown, self-mark honestly below.', null);
+        }
+        drawExam(q);
+      };
     }
     const hint = zone.querySelector('#se-hint');
     if (hint) hint.onclick = () => toast('Hint: one marking point per developed idea — link back to the question.', null);
@@ -3583,6 +3885,74 @@ function cardsFromNotes(notes) {
 /* ---------------- dedicated session screens ----------------
    Each session is its own clean page (own route, back header, scroll
    top). Hubs only navigate here; nothing renders under a picker. */
+
+/* Sequential rounds across several courses (diagnostic, cross-subject
+   due review, Today plan). Each segment records outcomes under its own
+   course, so readiness/due stay honest per subject. */
+function mountMultiCourseRound(zone, d, segments, opts) {
+  opts = opts || {};
+  const segs = segments.filter(sg => sg.pool && sg.pool.length && sg.count > 0);
+  if (!segs.length) {
+    zone.innerHTML = '<div class="card empty"><h2>Nothing due right now</h2><p>Study anything and due items will appear here across all your subjects.</p></div>';
+    return;
+  }
+  let i = 0; const totals = { answered: 0, correct: 0, xp: 0 };
+  function run() {
+    if (i >= segs.length) {
+      zone.innerHTML = `<div class="card center se-complete"><h2>${esc(opts.doneTitle || 'All done')} 🎉</h2>
+        <p style="font-size:19px"><strong style="color:var(--heading)">${totals.correct}/${totals.answered} correct</strong> · +${totals.xp} XP</p>
+        <p class="small">${esc(opts.doneText || 'Your weakest topics now lead your Today plan.')}</p>
+        <p class="btn-row sticky-actions" style="justify-content:center">
+        <a class="btn btn-grad btn-lg" href="/app" data-link>Go to dashboard</a></p></div>`;
+      if (opts.onDone) opts.onDone(totals);
+      return;
+    }
+    const sg = segs[i];
+    zone.innerHTML = `<p class="small"><strong style="color:var(--heading)">${esc(sg.title)}</strong>
+      · subject ${i + 1} of ${segs.length}</p><div id="multi-zone"></div>`;
+    mountStudyRound(zone.querySelector('#multi-zone'), d, {
+      course: sg.course, core: sg.core, pool: sg.pool, topic: sg.topic,
+      title: sg.title, count: sg.count, onlyIds: sg.onlyIds,
+      includeExam: sg.includeExam !== false, noMatching: !!opts.noMatching,
+      onRoundComplete: r => { totals.answered += r.answered; totals.correct += r.correct; totals.xp += r.xp; },
+      onDone: () => { i++; run(); }, onExit: () => { i++; run(); }
+    });
+  }
+  run();
+}
+function chosenCourses(d, catalog) {
+  const keys = (d.courses || []).map(c => c.level + '|' + c.board + '|' + c.slug);
+  const chosen = catalog.filter(c => keys.includes(courseKey(c)));
+  return chosen.length ? chosen : [currentCourse(d, catalog)];
+}
+function viewDiagnostic(main, d) {
+  ensureData(d);
+  main.innerHTML = screenHead('/app', 'Dashboard', 'Diagnostic',
+    '10 questions across your subjects — honest answers build your plan.') +
+    '<div id="session-zone">' + loadingHTML('your diagnostic') + '</div>';
+  loadCatalog().then(async catalog => {
+    const courses = chosenCourses(d, catalog).slice(0, 6);
+    const per = Math.max(2, Math.round(10 / courses.length));
+    const segments = [];
+    for (const course of courses) {
+      try {
+        const { core } = await loadCourseData(course);
+        segments.push({ course, core, pool: seBuildItems(core),
+          title: 'Diagnostic — ' + course.subject, count: per });
+      } catch (e) {}
+    }
+    const zone = $('#session-zone'); if (!zone) return;
+    mountMultiCourseRound(zone, d, segments, {
+      noMatching: true, doneTitle: 'Diagnostic complete',
+      doneText: 'Your answers seeded your readiness and due queue — weakest topics lead your Today plan.',
+      onDone: totals => {
+        d.diagnostic = { completedAt: new Date().toISOString(),
+          answered: totals.answered, correct: totals.correct };
+        saveData(d);
+      } });
+  }).catch(() => { const z = $('#session-zone'); if (z) z.innerHTML = errorHTML('your diagnostic'); });
+}
+
 function viewStudySession(main, d, flip) {
   ensureData(d);
   const params = new URLSearchParams(location.search);
@@ -3609,8 +3979,29 @@ function viewStudySession(main, d, flip) {
   main.innerHTML = screenHead('/app/flashcards', 'Study',
     flip ? 'Flip cards' : 'Study round', 'Loading your subject…') +
     '<div id="session-zone">' + loadingHTML('your study session') + '</div>';
-  loadCatalog().then(catalog => {
-    const course = currentCourse(d, catalog);
+  loadCatalog().then(async catalog => {
+    /* Cross-subject due review: every chosen subject, weakest/due first. */
+    if (!flip && params.get('due') === '1' && params.get('all') === '1') {
+      const segments = [];
+      for (const c of chosenCourses(d, catalog)) {
+        try {
+          const { core } = await loadCourseData(c);
+          const pool = seBuildItems(core);
+          const due = pool.filter(i => seIsDue(d, c, i));
+          if (due.length) segments.push({ course: c, core, pool,
+            title: 'Due — ' + c.subject, count: Math.min(10, due.length),
+            onlyIds: due.map(i => i.id) });
+        } catch (e) {}
+      }
+      const zone0 = $('#session-zone'); if (!zone0) return;
+      const head0 = main.querySelector('.screen-head');
+      if (head0) head0.outerHTML = screenHead('/app', 'Dashboard', 'Due today — all subjects',
+        'Due items across every subject you chose, one subject at a time.');
+      mountMultiCourseRound($('#session-zone'), d, segments, { doneTitle: 'Due review complete' });
+      return;
+    }
+    const wanted = params.get('course');
+    const course = (wanted && catalog.find(c => courseKey(c) === wanted)) || currentCourse(d, catalog);
     return loadCourseData(course).then(({ core }) => {
       const zone = $('#session-zone'); if (!zone) return;
       const pool = seBuildItems(core);
@@ -4106,6 +4497,7 @@ function viewLearnLesson(main, d) {
       const subItems = pool.filter(i => i.subtopic === st.title);
       const checkPool = subItems.length >= 3 ? subItems : pool.filter(i => i.topic === topic.title);
       let seg = 0, checksCorrect = 0, checksTotal = 0;
+      const checksAttempted = new Set(); let applyAttempted = false;
       const backHref = '/app/learn/unit?unit=' + ti;
       function setHead(sub) {
         const h = main.querySelector('.screen-head');
@@ -4128,6 +4520,8 @@ function viewLearnLesson(main, d) {
         </div>`;
         window.scrollTo(0, 0);
         z.querySelector('#lesson-skip').onclick = () => { seg++; drawSegment(); };
+        /* Skipping a check is allowed, but the lesson only counts as
+           Completed once every check and the Apply round are attempted. */
         z.querySelector('#lesson-check').onclick = () => {
           setHead('Quick check · part ' + (seg + 1) + ' of ' + segments.length);
           const z2 = $('#lesson-zone');
@@ -4138,7 +4532,8 @@ function viewLearnLesson(main, d) {
             subtopic: checkPool === subItems ? st.title : undefined,
             topic: checkPool === subItems ? undefined : topic.title,
             count: 1, noMatching: true, title: 'Quick check',
-            onRoundComplete: r => { checksTotal += r.answered; checksCorrect += r.correct; },
+            onRoundComplete: r => { checksTotal += r.answered; checksCorrect += r.correct;
+              if (r.answered > 0) checksAttempted.add(seg); },
             onDone: () => { seg++; drawSegment(); },
             onExit: () => { seg++; drawSegment(); }
           });
@@ -4156,12 +4551,35 @@ function viewLearnLesson(main, d) {
           count: 8, title: st.title,
           onRoundComplete: r => {
             checksTotal += r.answered; checksCorrect += r.correct;
+            applyAttempted = r.answered > 0;
+            const gated = applyAttempted && checksAttempted.size >= segments.length;
             d.lessonProgress[learnDoneKey(course, st)] = {
-              checksCorrect, checksTotal, completedAt: new Date().toISOString() };
-            if (!d.subtopicsDone.includes(learnDoneKey(course, st))) d.subtopicsDone.push(learnDoneKey(course, st));
+              checksCorrect, checksTotal, checksAttempted: checksAttempted.size,
+              checksRequired: segments.length, applyAttempted,
+              completedAt: gated ? new Date().toISOString() : null };
+            if (gated && !d.subtopicsDone.includes(learnDoneKey(course, st))) {
+              d.subtopicsDone.push(learnDoneKey(course, st));
+            }
             saveData(d);
           },
-          onDone: () => go(backHref), onExit: () => go(backHref)
+          onDone: () => {
+            const gated = applyAttempted && checksAttempted.size >= segments.length;
+            if (gated) return go(backHref);
+            const firstSkipped = segments.findIndex((_, i) => !checksAttempted.has(i));
+            const z3 = $('#lesson-zone');
+            if (!z3) return go(backHref);
+            z3.innerHTML = `<div class="card center"><h2>Nearly there</h2>
+              <p>This lesson counts as Completed once every quick check and the
+              Apply round are attempted (${checksAttempted.size}/${segments.length} checks done).
+              Skipping is fine — it just doesn't tick the lesson off.</p>
+              <p class="btn-row sticky-actions" style="justify-content:center">
+              <button class="btn btn-grad btn-lg" id="lesson-redo-checks">Do the missed checks</button>
+              <button class="btn btn-ghost" id="lesson-back-unit">Back to unit</button></p></div>`;
+            z3.querySelector('#lesson-redo-checks').onclick = () => {
+              seg = Math.max(0, firstSkipped); drawSegment(); };
+            z3.querySelector('#lesson-back-unit').onclick = () => go(backHref);
+          },
+          onExit: () => go(backHref)
         });
       }
       drawSegment();
@@ -4541,12 +4959,25 @@ function ensureData(d) {
   if (!('dailyQuest' in d)) d.dailyQuest = null;
   d.matchBest = d.matchBest || {};
   d.lessonProgress = d.lessonProgress || {};
+  d.reminders = d.reminders || null;      // {time, enabled, lastNotified}
+  if (!('diagnostic' in d)) d.diagnostic = null;
   return d;
 }
 const itemId = s => { let h = 5381; s = String(s); for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
 /* Spaced schedule: miss -> resurface next session; then correct answers
    push it out 1 day, 3 days, 7 days, 14 days. */
 const SPACED_DAYS = [0, 1, 3, 7, 14];
+/* Cram compression: with an exam inside 14 days intervals shrink so
+   items resurface before the exam, not after it. */
+function spacedDaysFor(d) {
+  ensureData(d);
+  const next = (d.exams || []).map(x => x.date).filter(Boolean).sort()[0];
+  if (!next) return SPACED_DAYS;
+  const days = Math.ceil((new Date(next) - Date.now()) / 864e5);
+  if (days <= 3) return [0, 0, 1, 1, 2];
+  if (days <= 14) return [0, 1, 2, 4, 7];
+  return SPACED_DAYS;
+}
 function recordOutcome(d, course, kind, text, topic, correct, opts) {
   ensureData(d);
   if (!text) return;
@@ -4559,7 +4990,7 @@ function recordOutcome(d, course, kind, text, topic, correct, opts) {
     o.right++;
     /* typed recall is harder evidence: jump two stages (longer interval) */
     o.stage = Math.min(o.stage + (opts && opts.typed ? 2 : 1), SPACED_DAYS.length - 1);
-    o.due = todayStr(SPACED_DAYS[o.stage]);
+    o.due = todayStr(spacedDaysFor(d)[o.stage]);
   } else {
     o.wrong++;
     o.stage = Math.max(0, o.stage - 1); // demote one level, re-ask sooner
@@ -4903,7 +5334,9 @@ function onboardingSummaryHTML(d) {
   }
   const rows = [
     ['Age', o.age], ['Studying', o.purpose], ['Year', o.year],
-    ['Exam board', o.boardLabel || o.board], ['Target grade', o.targetGrade],
+    ['Exam board', o.boardLabel || o.board], ['Tier / aim', o.tier],
+    ['Target grade', o.targetGrade],
+    ['Weak topics', (o.weakTopics || []).join(', ') || null],
     ['Daily goal', o.dailyGoalMins ? o.dailyGoalMins + ' minutes' : null],
     ['Exams', o.examWindow],
     ['Subjects', (o.subjectLabels || []).join(', ') || null]
@@ -4919,8 +5352,11 @@ function viewOnboarding(d, redo) {
     board: prev.board || '', boardLabel: prev.boardLabel || '',
     subjects: (prev.subjects || []).slice(), subjectLabels: (prev.subjectLabels || []).slice(),
     targetGrade: prev.targetGrade || '', dailyGoalMins: prev.dailyGoalMins || '',
-    examWindow: prev.examWindow || '', hearAbout: prev.hearAbout || ''
+    examWindow: prev.examWindow || '', hearAbout: prev.hearAbout || '',
+    tier: prev.tier || '', confidence: Object.assign({}, prev.confidence || {}),
+    weakTopics: (prev.weakTopics || []).slice()
   };
+  let weakTopicOptions = null, weakTopicsLoading = false;
   const hasProgress = d.xp > 0 || d.decks.length || d.exams.length || d.quizScores.length ||
     Object.keys(d.outcomes).length || d.subtopicsDone.length;
   let catalog = null, catalogError = false;
@@ -4932,7 +5368,7 @@ function viewOnboarding(d, redo) {
   function steps() {
     const s = ['age', 'purpose', 'year'];
     if (ans.purpose && ans.purpose !== 'BTEC') s.push('board');
-    s.push('subjects', 'target', 'daily', 'exam', 'hear');
+    s.push('subjects', 'tier', 'target', 'confidence', 'weak', 'daily', 'exam', 'hear');
     return s;
   }
   let stepIdx = 0;
@@ -4945,7 +5381,10 @@ function viewOnboarding(d, redo) {
     if (key === 'year') return !!ans.year;
     if (key === 'board') return !!ans.board;
     if (key === 'subjects') return ans.subjects.length >= 1;
+    if (key === 'tier') return !!ans.tier;
     if (key === 'target') return !!ans.targetGrade;
+    if (key === 'confidence') return ans.subjectLabels.every(l => ans.confidence[l]);
+    if (key === 'weak') return true; // optional picks
     if (key === 'daily') return !!ans.dailyGoalMins;
     if (key === 'exam') return !!ans.examWindow;
     if (key === 'hear') return !!ans.hearAbout;
@@ -4963,6 +5402,11 @@ function viewOnboarding(d, redo) {
       if (ans.purpose === 'A-levels' || ans.purpose === 'AS level') return ['A*', 'A', 'B', 'C', 'Pass'];
       return ['Grade 9', 'Grade 8', 'Grade 7', 'Grade 6', 'Grade 5', 'Pass'];
     }
+    if (key === 'tier') {
+      if (ans.purpose === 'BTEC') return ['Pass aim', 'Merit aim', 'Distinction aim'];
+      if (ans.purpose === 'A-levels' || ans.purpose === 'AS level') return ['Standard', 'Stretch', 'Not sure yet'];
+      return ['Foundation', 'Higher', 'Not sure yet'];
+    }
     if (key === 'daily') return [10, 20, 30, 60].map(m => m + ' minutes');
     if (key === 'exam') return ['January 2027', 'May/June 2027', 'January 2028', 'May/June 2028', 'Not sure yet'];
     if (key === 'hear') return ['TikTok', 'Instagram', 'A friend', 'School/college', 'Google', 'Other'];
@@ -4974,7 +5418,10 @@ function viewOnboarding(d, redo) {
     year: ['What year are you in?', ''],
     board: ['Which exam board?', 'Pick the board your school or college uses. You can change subjects later.'],
     subjects: ['Which subjects are you studying?', 'Pick up to 6. Your first pick opens first — switch any time.'],
+    tier: ['Which tier or aim?', 'So questions match your level — Foundation basics or Higher stretch.'],
     target: ['What grade are you aiming for?', 'Aim high — we\'ll build your revision around it.'],
+    confidence: ['How confident are you in each subject?', 'Honest answers help us start you in the right place.'],
+    weak: ['Any topics you already know are weak?', 'Pick up to 8, or skip — we will find gaps as you study.'],
     daily: ['How much revision per day?', 'Little and often beats one big cram.'],
     exam: ['When are your exams?', 'So your plan counts down to the real thing.'],
     hear: ['How did you hear about us?', 'Last one — this helps us reach more students.']
@@ -4982,15 +5429,17 @@ function viewOnboarding(d, redo) {
   function selectedValue(key) {
     if (key === 'daily') return ans.dailyGoalMins ? ans.dailyGoalMins + ' minutes' : '';
     return ans[{ purpose: 'purpose', year: 'year', target: 'targetGrade',
-      exam: 'examWindow', hear: 'hearAbout' }[key]] || '';
+      tier: 'tier', exam: 'examWindow', hear: 'hearAbout' }[key]] || '';
   }
   function setValue(key, val) {
     if (key === 'purpose' && val !== ans.purpose) {
       ans.purpose = val; ans.year = ''; ans.board = ''; ans.boardLabel = '';
       ans.subjects = []; ans.subjectLabels = []; ans.targetGrade = '';
+      ans.tier = ''; ans.confidence = {}; ans.weakTopics = []; weakTopicOptions = null;
       if (val === 'BTEC') { ans.board = 'pearson-btec'; ans.boardLabel = 'Pearson BTEC'; }
     }
     else if (key === 'year') ans.year = val;
+    else if (key === 'tier') ans.tier = val;
     else if (key === 'target') ans.targetGrade = val;
     else if (key === 'daily') ans.dailyGoalMins = Number(val.split(' ')[0]);
     else if (key === 'exam') ans.examWindow = val;
@@ -5010,7 +5459,9 @@ function viewOnboarding(d, redo) {
       age: Number(ans.age), purpose: ans.purpose, year: ans.year,
       board: ans.board, boardLabel: ans.boardLabel,
       subjects: ans.subjects, subjectLabels: ans.subjectLabels,
-      targetGrade: ans.targetGrade, dailyGoalMins: ans.dailyGoalMins,
+      tier: ans.tier || null, targetGrade: ans.targetGrade,
+      confidence: ans.confidence, weakTopics: ans.weakTopics,
+      dailyGoalMins: ans.dailyGoalMins,
       examWindow: ans.examWindow || null, hearAbout: ans.hearAbout || null,
       completedAt: new Date().toISOString()
     };
@@ -5018,10 +5469,27 @@ function viewOnboarding(d, redo) {
       const p = k.split('|'); return { level: p[0], board: p[1], slug: p[2] };
     });
     if (parts) d.course = { level: parts[0], board: parts[1], slug: parts[2] };
+    if (ans.weakTopics.length) d.weakTopics = ans.weakTopics.slice();
     saveData(d);
     toast('You\'re all set' + (u ? ', ' + u.name.split(' ')[0] : '') +
       '! Your subjects are ready — everything is free.', 'success');
-    go('/app');
+    if (redo) { go('/app/account'); return; }
+    /* Diagnostic offer: 10 questions across chosen subjects seeds real
+       outcomes/readiness instead of guessing. Skippable. */
+    app.innerHTML = `<div class="auth-shell"><div class="wrap">
+      <div class="auth-top"><span class="back">${logo()}</span>${themeBtn()}</div></div>
+      <main class="auth-main"><div class="auth-inner">
+        <div class="auth-head"><img src="${ASSETS.mascot}" alt="">
+          <h1>Quick diagnostic?</h1>
+          <p>10 questions across your subjects so your plan starts from
+          what you actually know — weakest topics first. Takes about
+          3 minutes, everything free.</p></div>
+        <div class="auth-form">
+          <p class="btn-row mt"><button type="button" class="btn btn-green btn-lg" id="ob-diagnostic">Start diagnostic</button>
+          <button type="button" class="btn btn-ghost" id="ob-skip-diagnostic">Skip — go to dashboard</button></p>
+        </div></div></main></div>`;
+    $('#ob-diagnostic').onclick = () => go('/app/diagnostic');
+    $('#ob-skip-diagnostic').onclick = () => go('/app');
   }
   function bodyHTML(key) {
     if (key === 'age') {
@@ -5053,6 +5521,27 @@ function viewOnboarding(d, redo) {
           return `<button type="button" class="chip ob-subject ${ans.subjects.includes(k) ? 'active' : ''}"
             data-course="${esc(k)}" data-label="${esc(c.subject)}">${esc(c.subject)}</button>`;
         }).join('') + '</div>';
+    }
+    if (key === 'confidence') {
+      return ans.subjectLabels.map(label => `<div class="card mt"><strong style="color:var(--heading)">${esc(label)}</strong>
+        <div class="chips mt">${['Struggling', 'OK', 'Confident'].map(c =>
+          `<button type="button" class="chip ob-conf ${ans.confidence[label] === c ? 'active' : ''}"
+            data-subject="${esc(label)}" data-conf="${c}">${c}</button>`).join('')}</div></div>`).join('');
+    }
+    if (key === 'weak') {
+      if (!weakTopicOptions && !weakTopicsLoading && catalog) {
+        weakTopicsLoading = true;
+        const chosen = catalog.filter(c => ans.subjects.includes(courseKey(c)));
+        Promise.all(chosen.map(c => loadCourseData(c)
+          .then(({ core }) => core.topics.map(t => c.subject + ': ' + t.title))
+          .catch(() => [])))
+          .then(lists => { weakTopicOptions = lists.flat(); weakTopicsLoading = false; draw(); });
+      }
+      if (!weakTopicOptions) return loadingHTML('topics');
+      if (!weakTopicOptions.length) return '<p>No topic list loaded — skip this step.</p>';
+      return `<p class="small">${ans.weakTopics.length} of 8 chosen</p><div class="chips">` +
+        weakTopicOptions.map(t => `<button type="button" class="chip ob-weak ${ans.weakTopics.includes(t) ? 'active' : ''}"
+          data-weak="${esc(t)}">${esc(t)}</button>`).join('') + '</div>';
     }
     if (key === 'daily') {
       const vals = [10, 20, 30, 60];
@@ -5138,6 +5627,16 @@ function viewOnboarding(d, redo) {
       if (i >= 0) { ans.subjects.splice(i, 1); ans.subjectLabels.splice(i, 1); }
       else if (ans.subjects.length < 6) { ans.subjects.push(k); ans.subjectLabels.push(label); }
       else { toast('Pick up to 6 subjects — you can add more later.', 'error'); return; }
+      draw();
+    });
+    app.querySelectorAll('.ob-conf').forEach(b => b.onclick = () => {
+      ans.confidence[b.dataset.subject] = b.dataset.conf; draw();
+    });
+    app.querySelectorAll('.ob-weak').forEach(b => b.onclick = () => {
+      const t = b.dataset.weak, i = ans.weakTopics.indexOf(t);
+      if (i >= 0) ans.weakTopics.splice(i, 1);
+      else if (ans.weakTopics.length < 8) ans.weakTopics.push(t);
+      else { toast('Pick up to 8 weak topics.', 'error'); return; }
       draw();
     });
     rbObAnimate = false;

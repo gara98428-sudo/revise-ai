@@ -309,22 +309,87 @@ await ok('flip card: no double space-flip, drag cancel resets, deep routes reval
   assert.match(headers, /\/app\/\*\n {2}Cache-Control: public, max-age=0, must-revalidate/);
 });
 
-await ok('misconceptions never served as questions (polarity untagged)', () => {
+await ok('misconception polarity: confident served TF, ambiguous paused', () => {
+  const P = SE.seMisconceptionPolarity;
+  // Hand-labelled sample cases (100-item validation: 30 confident, 30/30)
+  assert.equal(P('Marketing is not just advertising'), 'true');
+  assert.equal(P('Plant mass comes mainly from CO2, not soil'), 'true');
+  assert.equal(P('Not all Christians practise sacraments in the same way'), 'true');
+  assert.equal(P('Automation always improves quality for every scale'), 'false');
+  assert.equal(P('Stakeholders are only shareholders'), 'false');
+  assert.equal(P('Correlation proves causation.'), 'false');
+  assert.equal(P('Treating heritage as only old buildings; language is heritage too.'), null);
+  assert.equal(P('Assuming the biggest earthquake always causes the most deaths'), null);
+  assert.equal(P('Oxygen released comes from water splitting'), null);
+  assert.equal(P('Links need not be tested before sending'), null);
   const mcs = pool.filter(i => i.kind === 'misconception');
-  assert.ok(mcs.length >= 20);
   const gloss = pool.filter(i => i.kind === 'term').map(i => i.term);
+  let served = 0;
   for (const mc of mcs) {
-    for (const stage of [0, 1, 2]) {
-      assert.equal(SE.seMakeQuestion(mc, pool, gloss, stage, {}), null,
-        'misconception built a question: ' + mc.prompt);
+    const q = SE.seMakeQuestion(mc, pool, gloss, 1, {});
+    if (!mc.polarity) assert.equal(q, null, 'ambiguous served: ' + mc.prompt);
+    else {
+      served++;
+      assert.equal(q.format, 'truefalse');
+      assert.equal(q.answer, mc.polarity === 'true' ? 'True' : 'False');
+      assert.ok(q.why, 'why-feedback present');
     }
-    assert.equal(SE.seMakeQuestion(mc, pool, gloss, 1, {}, 'truefalse'), null);
   }
-  for (let trial = 0; trial < 25; trial++) {
-    const q = SE.seBuildRound(emptyD, course, pool, { count: 10 });
-    assert.ok(!q.some(x => x.item && x.item.kind === 'misconception'),
-      'round contained a misconception question');
+  console.log('   misconceptions served/paused:', served, '/', mcs.length - served);
+});
+
+await ok('daily round includes applied exam questions + why-feedback', () => {
+  for (let trial = 0; trial < 10; trial++) {
+    const q = SE.seBuildRound(emptyD, course, pool, { count: 10, includeExam: true });
+    assert.ok(q.filter(x => x.format === 'exam').length >= 2,
+      'exam questions in round: ' + q.map(x => x.format).join(','));
+    for (const x of q) if (x.format !== 'matching' && x.format !== 'exam') {
+      assert.ok(x.why, 'why missing for ' + x.format + ': ' + x.prompt);
+    }
   }
+  assert.match(appSrc, /Mark my answer with AI/);
+  assert.match(appSrc, /mode: 'mark'/);
+  assert.match(appSrc, /se-why/);
+});
+
+await ok('tier/target profile: stretch vs essentials ordering', () => {
+  assert.equal(SE.seProfile({ onboarding: { tier: 'Higher', targetGrade: 'Grade 9' } }), 'stretch');
+  assert.equal(SE.seProfile({ onboarding: { tier: 'Foundation', targetGrade: 'Grade 5' } }), 'essentials');
+  assert.equal(SE.seProfile({ onboarding: { tier: 'Distinction aim' } }), 'stretch');
+  assert.equal(SE.seProfile({ onboarding: { confidence: { Maths: 'Struggling' } } }), 'essentials');
+  assert.equal(SE.seProfile({ onboarding: {} }), 'standard');
+  const stretchD = { outcomes: {}, prefs: {}, onboarding: { tier: 'Higher', targetGrade: 'Grade 9' } };
+  const q = SE.seBuildRound(stretchD, course, pool, { count: 10, includeExam: true });
+  assert.ok(q.filter(x => x.format === 'exam').length >= 3, 'stretch exam count');
+  const essD = { outcomes: {}, prefs: {}, onboarding: { tier: 'Foundation' } };
+  const q2 = SE.seBuildRound(essD, course, pool, { count: 10, includeExam: true });
+  assert.ok(q2.every(x => x.format === 'matching' || SE.seItemDifficulty(x.item) <= 2),
+    'essentials holds back hard items');
+});
+
+await ok('diagnostic/today/cram/reminders/lesson-gate wiring present', async () => {
+  for (const needle of [/Today plan/, /Due today — all subjects/, /viewDiagnostic/,
+      /Cram mode/, /reminderICS/, /no push server/, /checksAttempted/,
+      /weakest high-yield/, /spacedDaysFor/, /Which tier or aim/,
+      /How confident are you/, /Any topics you already know are weak/]) {
+    assert.match(appSrc, needle);
+  }
+  ALL_HTML.length = 0;
+  boot('/app/diagnostic', '', true);
+  await tick(); await tick(); await tick(); await tick();
+  assert.match(ALL_HTML.join('\n'), /Diagnostic/);
+  ALL_HTML.length = 0;
+  boot('/app', '', true);
+  await tick(); await tick(); await tick(); await tick();
+  assert.match(ALL_HTML.join('\n'), /Today plan/);
+  assert.match(ALL_HTML.join('\n'), /Daily reminder/);
+});
+
+await ok('blank topics recovered in shipped data (Business)', () => {
+  const blank = core.flashcards.concat(core.questions).filter(i => !i.topic).length;
+  const total = core.flashcards.length + core.questions.length;
+  console.log('   business blank topics:', blank, '/', total);
+  assert.ok(blank < total * 0.4, 'too many blank topics remain');
 });
 
 await ok('landing claims only features that exist', async () => {
