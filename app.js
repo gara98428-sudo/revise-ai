@@ -4239,7 +4239,7 @@ function viewTutor(main, d) {
       ? 'e.g. Explain limited liability simply'
       : 'Paste your paragraph or essay answer here… (feedback only — I never rewrite assessed work)';
   };
-  mountUnderline($('#mode-ask').closest('.chips'));
+  /* gliding pill (rbLibGlide) is the sole mode indicator — no underline */
   $('#mode-ask').onclick = () => { setMode('ask'); setPref(d, 'tutorMode', 'ask'); };
   $('#mode-mark').onclick = () => { setMode('mark'); setPref(d, 'tutorMode', 'mark'); };
   setMode(mode);
