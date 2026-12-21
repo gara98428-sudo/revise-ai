@@ -449,6 +449,42 @@ await ok('shipped Biology topics filled, Maths practicals not corrupted', () => 
     'Maths practicals still single-character rows');
 });
 
+await ok('PWA: manifest, icons, service worker, install UX wired', () => {
+  const man = JSON.parse(fs.readFileSync(path.join(root, 'manifest.webmanifest'), 'utf8'));
+  assert.equal(man.short_name, 'ReviseAI');
+  assert.equal(man.start_url, '/app');
+  assert.equal(man.display, 'standalone');
+  assert.ok(man.theme_color && man.background_color);
+  const sizes = man.icons.map(i => i.sizes + ':' + (i.purpose || 'any'));
+  assert.ok(sizes.includes('192x192:any') && sizes.includes('512x512:any')
+    && sizes.includes('512x512:maskable'), 'manifest icons incomplete: ' + sizes);
+  for (const [file, px] of [['icons/icon-192.png', 192], ['icons/icon-512.png', 512],
+      ['icons/maskable-512.png', 512], ['icons/apple-touch-icon.png', 180]]) {
+    const buf = fs.readFileSync(path.join(root, file));
+    assert.equal(buf.toString('ascii', 1, 4), 'PNG', file + ' not PNG');
+    assert.equal(buf.readUInt32BE(16), px, file + ' width');
+    assert.equal(buf.readUInt32BE(20), px, file + ' height');
+  }
+  const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+  const idx = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const ver = (idx.match(/\?v=([0-9a-z]+)/) || [])[1];
+  assert.ok(ver && sw.includes("VERSION = '" + ver + "'"),
+    'sw VERSION must match index cache-buster ' + ver);
+  assert.match(sw, /startsWith\('\/api\/'\)/);
+  assert.match(sw, /stale-while-revalidate|DATA_CACHE/);
+  assert.match(idx, /rel="manifest"/);
+  assert.match(idx, /apple-mobile-web-app-capable/);
+  assert.match(idx, /apple-touch-icon/);
+  assert.match(idx, /beforeinstallprompt/);
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  assert.match(app, /serviceWorker\.register\('\/sw\.js'\)/);
+  assert.match(app, /pwaInstallCardHTML/);
+  assert.match(app, /Add to Home Screen/);
+  assert.match(app, /pwa-offline|You are offline/);
+  const headers = fs.readFileSync(path.join(root, '_headers'), 'utf8');
+  assert.match(headers, /\/sw\.js[\s\S]*must-revalidate/);
+});
+
 console.log('\n' + passed + ' study-engine tests passed');
 
 process.exit(0);

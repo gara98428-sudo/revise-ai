@@ -2017,6 +2017,134 @@ function wireReminderCard(main, d) {
   };
 }
 
+/* ---- PWA: installable app, offline shell, update prompt ---- */
+function pwaStandalone() {
+  try {
+    return window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true;
+  } catch (e) { return false; }
+}
+function pwaIsIOS() {
+  return /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+function pwaInstallCardHTML() {
+  if (pwaStandalone()) return '';
+  try { if (localStorage.getItem('reviseai-install-dismissed')) return ''; } catch (e) {}
+  const ios = pwaIsIOS();
+  return `<div class="card mt pwa-install-card" id="pwa-install-card">
+    <h2>📱 Install the ReviseAI app</h2>
+    <p class="small">Add ReviseAI to your home screen — opens full-screen like a real app,
+    works offline with your downloaded subjects, and your progress still syncs to your account.</p>
+    <p class="btn-row">
+      <button type="button" class="btn btn-green btn-sm" id="pwa-install-btn">${ios ? 'Show me how' : 'Install app'}</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="pwa-install-dismiss">Not now</button>
+    </p></div>`;
+}
+function pwaIOSSheet() {
+  const old = document.getElementById('pwa-ios-sheet');
+  if (old) old.remove();
+  const el = document.createElement('div');
+  el.id = 'pwa-ios-sheet';
+  el.className = 'pwa-sheet-backdrop';
+  el.innerHTML = `<div class="pwa-sheet" role="dialog" aria-label="Install ReviseAI on iPhone">
+    <h2>Add ReviseAI to your Home Screen</h2>
+    <ol class="pwa-steps">
+      <li>Tap the <strong>Share</strong> button in Safari's toolbar
+        <span aria-hidden="true">(square with an arrow pointing up)</span>.</li>
+      <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+      <li>Tap <strong>Add</strong> — ReviseAI now sits on your home screen like an app.</li>
+    </ol>
+    <p class="small">iPhone doesn't allow one-tap install buttons, so this is the official way.
+    Open it from the home-screen icon and it runs full-screen, offline included.</p>
+    <p class="btn-row"><button type="button" class="btn btn-green" id="pwa-ios-close">Got it</button></p>
+  </div>`;
+  document.body.appendChild(el);
+  el.addEventListener('click', e => { if (e.target === el) el.remove(); });
+  el.querySelector('#pwa-ios-close').onclick = () => el.remove();
+}
+function wirePwaInstallCard(main) {
+  const btn = main.querySelector('#pwa-install-btn');
+  if (!btn) return;
+  const dismiss = main.querySelector('#pwa-install-dismiss');
+  if (dismiss) dismiss.onclick = () => {
+    try { localStorage.setItem('reviseai-install-dismissed', '1'); } catch (e) {}
+    const card = main.querySelector('#pwa-install-card');
+    if (card) card.remove();
+  };
+  btn.onclick = async () => {
+    if (pwaIsIOS()) return pwaIOSSheet();
+    const prompt = window.__pwaInstallPrompt;
+    if (!prompt) {
+      toast('Your browser has not offered install yet — use its menu: "Install app" or "Add to Home screen".', null);
+      return;
+    }
+    prompt.prompt();
+    try {
+      const choice = await prompt.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        toast('ReviseAI installed 🎉 Find it on your home screen.', 'success');
+        const card = main.querySelector('#pwa-install-card');
+        if (card) card.remove();
+      }
+    } catch (e) {}
+    window.__pwaInstallPrompt = null;
+  };
+}
+function pwaOfflineBanner() {
+  let el = document.getElementById('pwa-offline');
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (!offline) { if (el) el.remove(); return; }
+  if (el) return;
+  el = document.createElement('div');
+  el.id = 'pwa-offline';
+  el.className = 'pwa-offline-banner';
+  el.setAttribute('role', 'status');
+  el.textContent = 'You are offline — studying still works with downloaded subjects. ' +
+    'Progress saves on this device and syncs to your account when you are back online. ' +
+    'AI tutor and marking need a connection.';
+  document.body.appendChild(el);
+}
+function pwaInit() {
+  if (pwaStandalone()) document.documentElement.classList.add('pwa-standalone');
+  window.addEventListener('offline', pwaOfflineBanner);
+  window.addEventListener('online', () => {
+    pwaOfflineBanner();
+    toast('Back online — your progress will sync.', 'success');
+  });
+  pwaOfflineBanner();
+  window.addEventListener('appinstalled', () => {
+    const card = document.getElementById('pwa-install-card');
+    if (card) card.remove();
+  });
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('/sw.js').then(reg => {
+    const offerUpdate = worker => {
+      if (!worker) return;
+      toast('A new version of ReviseAI is ready.', 'success', {
+        actionLabel: 'Update now',
+        onAction: () => worker.postMessage({ type: 'SKIP_WAITING' })
+      });
+    };
+    if (reg.waiting && navigator.serviceWorker.controller) offerUpdate(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const worker = reg.installing;
+      if (!worker) return;
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+          offerUpdate(worker);
+        }
+      });
+    });
+  }).catch(() => {});
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloaded) return;
+    reloaded = true;
+    window.location.reload();
+  });
+}
+
 function viewDashboard(main, u, d) {
   const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Today'];
   const max = Math.max.apply(null, d.activity.concat([10]));
@@ -2102,10 +2230,12 @@ function viewDashboard(main, u, d) {
         <p class="btn-row"><a class="btn btn-ghost btn-sm" href="/app/planner" data-link>Open Exam Ready</a></p></div>
     </div>
     ${reminderCardHTML(d)}
+    ${pwaInstallCardHTML()}
     <p class="mt btn-row"><a class="btn btn-ghost btn-sm" href="/app/account" data-link>My account</a>
     <button class="btn btn-ghost btn-sm" id="logout2">Log out</button> ${themeBtn()}</p>`;
   $('#logout2').onclick = logout;
   wireReminderCard(main, d);
+  wirePwaInstallCard(main);
   maybeNotifyReminder(d);
   animateCount(main.querySelector('[data-count-key="streak"]'), d.streak);
   animateCount(main.querySelector('[data-count-key="xp"]'), d.xp);
@@ -5711,6 +5841,7 @@ function viewAccount(main, u, d) {
           <p class="mt"><button class="btn btn-green" type="submit">Change password</button></p>
         </form>
       </div>
+      ${pwaInstallCardHTML()}
       <div class="card"><h2>Log out &amp; delete</h2>
         <p class="btn-row"><button class="btn btn-ghost" id="a-logout">Log out</button></p>
         <p class="mt"><button class="btn btn-ghost hold-btn" id="a-delete" aria-describedby="a-delete-hint">
@@ -5734,6 +5865,7 @@ function viewAccount(main, u, d) {
       el.textContent = syncStatusLabel();
     });
   }
+  wirePwaInstallCard(main);
   rbPwToggle($('#a-pass')); rbPwToggle($('#a-pass2'));
   $('#name-form').onsubmit = async e => {
     e.preventDefault();
@@ -5874,6 +6006,7 @@ function viewSetPassword() {
    signed-in state is correct; demo mode renders immediately after the
    config check fails/absent. */
 (async () => {
+  try { pwaInit(); } catch (e) {}
   let event = null;
   if (Backend) {
     try {
