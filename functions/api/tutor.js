@@ -76,19 +76,78 @@ export function parseCards(text) {
   return cards.length ? cards : null;
 }
 
-function systemPrompt(mode, course, snippets) {
+/* BTEC criteria marking is detected from the request itself: the
+   coursework coach prompt, or criteria codes (A.P1, B.M2, AB.D1...).
+   BTEC units are judged met / not yet per criterion — they carry no
+   marks — so this mode gets a stricter prompt AND a server-side guard
+   on the reply (audit 21 Dec 2026: the model invented "Score 4/15,
+   each criterion worth 5 marks", statistics and rewritten sentences
+   despite the old prompt forbidding invented evidence). */
+export function isBtecMarking(mode, message) {
+  if (mode !== 'mark') return false;
+  const m = String(message || '');
+  return /COURSEWORK CRITERIA CHECK/i.test(m) ||
+    /\b[A-Z]{1,3}\.[PMD]\d+\b/.test(m) ||
+    /\bcriteri(a|on)\b/i.test(m) && /\bBTEC\b/i.test(m);
+}
+
+/* Guard: strip anything the model was told not to produce, so a
+   prompt slip never reaches the student. Removes, line by line and
+   sentence by sentence within kept lines:
+   - numeric scores / totals / marks-per-criterion / predicted grades
+   - "improved/rewritten/example sentence" offers (rewriting assessed work)
+   - figures (numbers, %, money) that appear nowhere in the student's
+     own message — i.e. invented statistics/evidence. Criteria codes
+     and numbers the student supplied are kept. */
+export function sanitizeBtecMarking(reply, message) {
+  const supplied = new Set(
+    (String(message || '').match(/\d[\d,]*(?:\.\d+)?/g) || [])
+      .map(n => n.replace(/,/g, '')));
+  const badLine = /\b(score|total|marks?|grade)\b[^.\n]*\d|\d+\s*(?:\/|out of)\s*\d+|worth\s+\d+|predicted grade|improved sentence|rewritten|rewrite|example sentence|try (?:writing|this)|you could (?:write|say)/i;
+  const hasInventedFigure = text => {
+    const figures = text.replace(/^\s*(?:[-*•]\s*)?\d+[.)]\s*/, '')
+      .replace(/\b[A-Z]{1,3}\.[PMD]\d+\b/g, '')
+      .match(/\d[\d,]*(?:\.\d+)?\s*%?/g) || [];
+    return figures.some(f => !supplied.has(f.replace(/[,%\s]/g, '')));
+  };
+  const kept = [];
+  for (const line of String(reply || '').split('\n')) {
+    if (!line.trim()) { kept.push(line); continue; }
+    if (badLine.test(line)) continue;
+    if (!hasInventedFigure(line)) { kept.push(line); continue; }
+    /* Keep the sentences in the line that carry no invented figure. */
+    const sentences = line.match(/[^.!?]+[.!?]+\s*/g) || [line];
+    const clean = sentences.filter(x => !badLine.test(x) && !hasInventedFigure(x));
+    if (clean.length) kept.push(clean.join('').trim());
+  }
+  const out = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return out || 'Feedback only: check each criterion above against your draft — ' +
+    'met only where you can point to your own evidence, not yet where you cannot. ' +
+    'No score is given: BTEC criteria are met or not yet, not marked out of a total.';
+}
+
+export function systemPrompt(mode, course, snippets, message) {
   const grounding = snippets.length
     ? '\nGround your answer in these excerpts from the student\'s subject notes' +
       (course ? ' (' + course + ')' : '') +
       '. If they do not cover the question, say so briefly, then answer from general knowledge:\n---\n' +
       snippets.join('\n---\n') + '\n---'
     : (course ? '\nThe student is studying: ' + course + '.' : '');
+  if (mode === 'mark' && isBtecMarking(mode, message)) {
+    return 'You are ReviseAI, a BTEC examiner giving FEEDBACK ONLY on a student draft. ' +
+      'For EACH criterion given, reply with exactly: the criterion code, MET or NOT YET, ' +
+      'a short quote from the student draft as evidence (or "no evidence found"), and one next fix described in your own words. ' +
+      'BTEC criteria are met or not yet — they are NOT worth marks. NEVER give a numeric score, a total, marks per criterion, a percentage, or a predicted grade. ' +
+      'NEVER invent statistics, company facts, case-study detail or evidence; if evidence would help, say what kind the student should find and cite themselves. ' +
+      'NEVER write, rewrite, improve or provide example sentences for the student to copy — assessed work must stay in the student own words. ' +
+      'Finish with the single highest-value fix. Be encouraging and specific.' + grounding;
+  }
   if (mode === 'mark') {
-    return 'You are ReviseAI, a friendly UK exam marker for GCSE, A-Level, AS Level and BTEC students. ' +
-      'Mark the answer: give a score, what was good, what to fix, and one improved sentence. ' +
-      'When BTEC criteria codes (like A.P1, B.M2, AB.D1) are given, judge each criterion separately as met or not yet met and say exactly what evidence is missing. ' +
+    return 'You are ReviseAI, a friendly UK exam marker for GCSE, A-Level and AS Level students. ' +
+      'Mark the answer: what was good, what was missing, and one next step to try in your own words. ' +
+      'Only give a numeric score if the question total marks are stated in the message, and never invent a total or mark scheme. ' +
       'Never invent statistics, case-study facts or evidence for the student; if evidence would help, say what kind to find. ' +
-      'Give feedback only — never write or rewrite the student assessed work for them. ' +
+      'Give feedback only — never write or rewrite the student assessed work for them, and never provide an improved sentence to copy. ' +
       'Be encouraging and specific.' + grounding;
   }
   if (mode === 'flashcards') {
@@ -134,7 +193,7 @@ export async function onRequestPost({ request, env }) {
       body: JSON.stringify({
         model,
         messages: [
-          { role: 'system', content: systemPrompt(v.mode, v.course, v.snippets) },
+          { role: 'system', content: systemPrompt(v.mode, v.course, v.snippets, v.message) },
           ...v.history,
           { role: 'user', content: v.message }
         ],
@@ -160,13 +219,15 @@ export async function onRequestPost({ request, env }) {
   const reply = data && data.choices && data.choices[0] && data.choices[0].message
     ? data.choices[0].message.content : null;
   if (!reply) return json({ error: 'AI provider returned no reply.' }, 502);
+  const guarded = isBtecMarking(v.mode, v.message)
+    ? sanitizeBtecMarking(reply, v.message) : reply;
 
   if (v.mode === 'flashcards') {
     const cards = parseCards(reply);
     if (!cards) return json({ error: 'AI returned no usable flashcards.' }, 502);
     return json({ cards });
   }
-  return json({ reply });
+  return json({ reply: guarded });
 }
 
 function json(obj, status) {

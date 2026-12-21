@@ -226,8 +226,11 @@ await ok('mastery derives from outcomes, unseen = 0', () => {
   const terms = pool.filter(i => i.kind === 'term').slice(0, 40);
   sandbox.__d = d; sandbox.__course = course; sandbox.__terms = terms;
   vm.runInContext('__terms.forEach(i => { recordOutcome(__d, __course, "term", i.term, i.topic, true, {typed:true}); recordOutcome(__d, __course, "term", i.term, i.topic, true, {typed:true}); })', sandbox);
-  assert.ok(SE.seMastery(d, course, pool) > 50,
-    'mastery after typed corrects: ' + SE.seMastery(d, course, pool));
+  /* Honest coverage (audit 21 Dec 2026): mastering 40 items of a
+     several-hundred-item pool must NOT read as >50% course mastery. */
+  const whole = SE.seMastery(d, course, pool);
+  assert.ok(whole > 0 && whole <= 15, 'whole-pool mastery after 40 items: ' + whole);
+  assert.equal(SE.seMastery(d, course, terms), 100);
 });
 
 await ok('settings can disable typed/matching', () => {
@@ -297,6 +300,88 @@ await ok('set-tasks removed: no nav, route redirects to dashboard', async () => 
   boot('/app/set-tasks', '', true);
   await tick(); await tick(); await tick();
   assert.match(ALL_HTML.join('\n'), /Daily quest/);
+});
+
+await ok('flip card: no double space-flip, drag cancel resets, deep routes revalidate', () => {
+  assert.match(appSrc, /e\.preventDefault\(\); e\.stopPropagation\(\); flip\(\);/);
+  assert.match(appSrc, /addEventListener\('pointercancel'/);
+  const headers = fs.readFileSync(path.join(root, '_headers'), 'utf8');
+  assert.match(headers, /\/app\/\*\n {2}Cache-Control: public, max-age=0, must-revalidate/);
+});
+
+await ok('misconceptions never served as questions (polarity untagged)', () => {
+  const mcs = pool.filter(i => i.kind === 'misconception');
+  assert.ok(mcs.length >= 20);
+  const gloss = pool.filter(i => i.kind === 'term').map(i => i.term);
+  for (const mc of mcs) {
+    for (const stage of [0, 1, 2]) {
+      assert.equal(SE.seMakeQuestion(mc, pool, gloss, stage, {}), null,
+        'misconception built a question: ' + mc.prompt);
+    }
+    assert.equal(SE.seMakeQuestion(mc, pool, gloss, 1, {}, 'truefalse'), null);
+  }
+  for (let trial = 0; trial < 25; trial++) {
+    const q = SE.seBuildRound(emptyD, course, pool, { count: 10 });
+    assert.ok(!q.some(x => x.item && x.item.kind === 'misconception'),
+      'round contained a misconception question');
+  }
+});
+
+await ok('landing claims only features that exist', async () => {
+  const { appEl } = boot('/', '', false);
+  await tick();
+  const html = appEl.innerHTML;
+  for (const gone of ['YouTube', 'Excel', 'Advanced study planner',
+                      'Personalised weak-topic', 'Friends & leaderboards',
+                      'mock quizzes', 'friendly competition']) {
+    assert.ok(!html.includes(gone), 'landing still claims: ' + gone);
+  }
+  assert.match(html, /BTEC coursework criteria coach/);
+  assert.match(html, /Import decks from CSV/);
+  const index = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.ok(!/friend leaderboards|Personalised exam plans/.test(index),
+    'index meta still overclaims');
+});
+
+await ok('BTEC marking guard strips scores, invented stats and rewrites', async () => {
+  const tutor = await import(path.join(root, 'functions/api/tutor.js'));
+  const msg = 'COURSEWORK CRITERIA CHECK. Criteria: A.P1 explain segmentation. ' +
+    'STUDENT DRAFT: Tesco segments by age and income.';
+  assert.equal(tutor.isBtecMarking('mark', msg), true);
+  assert.equal(tutor.isBtecMarking('ask', msg), false);
+  const reply = [
+    'Score: 4/15 — each criterion is worth 5 marks.',
+    '1. A.P1 — NOT YET. You mention age but do not explain the bases. ' +
+      'Tesco has over 6,800 stores and 2% higher market share.',
+    "Improved sentence: 'Tesco segments its market by age to target families.'",
+    'Next fix: explain which bases you used and why, in your own words.'
+  ].join('\n');
+  const clean = tutor.sanitizeBtecMarking(reply, msg);
+  assert.ok(!/4\/15|worth 5|6,800|2%|Improved sentence/.test(clean),
+    'guard leaked: ' + clean);
+  assert.match(clean, /A\.P1 — NOT YET/);
+  assert.match(clean, /Next fix/);
+  const prompt = tutor.systemPrompt('mark', 'BTEC Business', [], msg);
+  assert.match(prompt, /NOT worth marks/);
+  assert.match(prompt, /NEVER invent statistics/);
+  assert.match(
+    tutor.systemPrompt('mark', 'GCSE Biology', [], 'Mark my answer (4 marks): ...'),
+    /never provide an improved sentence/,
+    'generic marking still offers a rewrite');
+});
+
+await ok('shipped Biology topics filled, Maths practicals not corrupted', () => {
+  const bio = JSON.parse(fs.readFileSync(
+    path.join(root, 'data/gcse/biology.json'), 'utf8'));
+  const titles = new Set(bio.topics.map(t => t.title));
+  assert.ok(bio.questions.every(q => titles.has(q.topic)),
+    'Biology question with blank/unknown topic');
+  assert.ok(bio.flashcards.every(f => f.topic),
+    'Biology flashcard with blank topic');
+  const maths = JSON.parse(fs.readFileSync(
+    path.join(root, 'data/gcse/mathematics.json'), 'utf8'));
+  assert.ok(!maths.practicals.some(p => String(p.name || '').trim().length <= 1),
+    'Maths practicals still single-character rows');
 });
 
 console.log('\n' + passed + ' study-engine tests passed');

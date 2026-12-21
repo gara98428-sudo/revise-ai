@@ -78,37 +78,46 @@ def norm_key(s):
 
 
 def collect_cards(doc):
-    seen, out = set(), []
+    seen, out = {}, []
     for o in walk(doc):
         front, back = o.get("front"), o.get("back")
         if isinstance(front, str) and isinstance(back, str) and front.strip() and back.strip():
             k = norm_key(front)
-            if k in seen:
-                continue
-            seen.add(k)
             topic = o.get("topic") or o.get("subtopic") or o.get("content_area") or o.get("unit") or ""
-            out.append({"front": front.strip(), "back": back.strip(), "topic": text(topic, 120)})
+            card = {"front": front.strip(), "back": back.strip(), "topic": text(topic, 120)}
+            if k in seen:
+                # Nested seeds carry no topic and are walked first; a later
+                # duplicate with a topic must win or topic metadata is lost
+                # (GCSE Biology blank topics, audit 21 Dec 2026).
+                if card["topic"] and not out[seen[k]]["topic"]:
+                    out[seen[k]] = card
+                continue
+            seen[k] = len(out)
+            out.append(card)
     return out
 
 
 def collect_questions(doc):
-    seen, out = set(), []
+    seen, out = {}, []
     for o in walk(doc):
         stem = o.get("stem") or o.get("prompt") or o.get("question")
         if isinstance(stem, str) and stem.strip() and "marking_points" in o:
             k = norm_key(stem)
-            if k in seen:
-                continue
-            seen.add(k)
             topic = o.get("topic") or o.get("subtopic") or o.get("content_area") or o.get("unit") or ""
-            out.append({
+            q = {
                 "stem": stem.strip(),
                 "type": text(o.get("type"), 60),
                 "marks": o.get("marks") if isinstance(o.get("marks"), (int, float)) else None,
                 "markingPoints": text_list(o.get("marking_points")),
                 "modelAnswer": text(o.get("model_answer_outline") or o.get("model_answer")),
                 "topic": text(topic, 120),
-            })
+            }
+            if k in seen:
+                if q["topic"] and not out[seen[k]]["topic"]:
+                    out[seen[k]] = q
+                continue
+            seen[k] = len(out)
+            out.append(q)
     return out
 
 
@@ -199,7 +208,13 @@ def slim_core(doc, level, slug):
                              "when": text(f.get("when_to_use")),
                              "example": text(f.get("worked_example"))})
     practicals = []
-    for p in doc.get("required_practicals") or doc.get("required_practicals_core") or []:
+    raw_practicals = doc.get("required_practicals") or doc.get("required_practicals_core") or []
+    if isinstance(raw_practicals, str):
+        # e.g. "Not applicable: GCSE Mathematics has no required practicals..."
+        # Iterating the string shipped 193 single-character rows (audit 21 Dec 2026).
+        raw_practicals = [] if raw_practicals.strip().lower().startswith("not applicable") \
+            else [{"name": raw_practicals.strip(), "detail": ""}]
+    for p in raw_practicals:
         if isinstance(p, dict):
             practicals.append({"name": text(p.get("name") or p.get("title"), 200),
                                "detail": text({k: v for k, v in p.items()
@@ -224,6 +239,14 @@ def slim_core(doc, level, slug):
                 scenarios.append({"unit": unit.get("number"), "unitTitle": title,
                                   "title": text(sc.get("title"), 200),
                                   "scenario": text(sc.get("scenario"), 2000)})
+    cards, questions = collect_cards(doc), collect_questions(doc)
+    # Some sources tag items with a numeric topic code ("1".."7") meaning
+    # the nth topic; the app filters by topic title, so map codes to titles.
+    titles = [t["title"] for t in topics]
+    for item in cards + questions:
+        code = str(item.get("topic") or "")
+        if code.isdigit() and 1 <= int(code) <= len(titles):
+            item["topic"] = titles[int(code) - 1]
     return {
         "subject": text(doc.get("subject"), 120) or slug.replace("-", " ").title(),
         "level": level,
@@ -231,8 +254,8 @@ def slim_core(doc, level, slug):
         "overview": text(doc.get("overview"), 2000),
         "topics": topics,
         "glossary": glossary,
-        "flashcards": collect_cards(doc),
-        "questions": collect_questions(doc),
+        "flashcards": cards,
+        "questions": questions,
         "formulas": formulas,
         "practicals": practicals,
         "aiRules": text_list(doc.get("ai_generation_rules")),

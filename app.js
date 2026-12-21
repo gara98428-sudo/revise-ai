@@ -1234,9 +1234,10 @@ function viewLanding() {
   ];
   const free = [
     'Unlimited flashcards & decks', 'Unlimited AI quizzes', 'Full AI tutor',
-    'Advanced study planner', 'YouTube → flashcards', 'Import from Anki, Quizlet, CSV, Excel',
-    'Friends & leaderboards', 'Full GCSE, A-Level, AS Level & BTEC content',
-    'Personalised weak-topic recommendations', 'Progress tracking with charts'
+    'Exam-date study planner', 'BTEC coursework criteria coach',
+    'Import decks from CSV or pasted text (Quizlet/Anki export format)',
+    'XP leaderboard', 'Full GCSE, A-Level, AS Level & BTEC content',
+    'Wrong answers resurface until you know them', 'Readiness by unit, weakest first'
   ];
   const signup = loggedIn ? '/app' : '/auth?mode=signup';
   app.innerHTML = `
@@ -1255,7 +1256,7 @@ function viewLanding() {
         <span style="animation-delay:.55s">Achieve</span> <span style="animation-delay:.65s">more.</span></h1>
         <div class="rb-rot-line" data-effect="RotatingText" aria-label="Revise your subjects today">Revise <span class="rb-rot" id="rb-rot"><b>Biology</b></span> today.</div>
         <p class="sub">ReviseAI is the all-in-one revision platform for GCSE, A-Level, AS Level and BTEC.
-        Personalised plans, AI flashcards, mock quizzes, an AI tutor, and friendly competition.</p>
+        Spec-matched lessons, AI flashcards, quizzes by topic, an AI tutor and a BTEC coursework coach.</p>
         <div class="hero-ctas">
           <a class="btn btn-grad btn-xl" href="${signup}" data-link>Start free ${ICONS.arrowRight}</a>
           <a class="btn btn-outline btn-xl" href="/app" data-link>Open dashboard</a>
@@ -1328,7 +1329,7 @@ function viewLanding() {
           <span class="rb-tag">AI Tutor</span>
           <p class="rb-demo-q">Why does demand fall when price rises?</p>
           <p class="rb-demo-a" data-rb-type="Fewer buyers can afford it, and substitutes look better value — so quantity demanded contracts along the curve."></p>
-          <div class="rb-demo-foot"><span>Marked against your board's scheme</span></div>
+          <div class="rb-demo-foot"><span>Feedback on what was good and what to fix next</span></div>
         </div>
         <div class="rb-demo-panel" role="tabpanel" hidden>
           <span class="rb-tag">Quiz · by topic</span>
@@ -2060,7 +2061,7 @@ function viewDashboard(main, u, d) {
           }).join('');
         pathEl.querySelectorAll('[data-rb-ring]').forEach(r => rbSetRing(r, Number(r.dataset.rbRing) || 0));
       }
-      const rows = readinessRows(d, course, core);
+      const rows = readinessRows(d, course, core, pool);
       const scored = rows.filter(r => r.pct !== null).sort((a, b) => a.pct - b.pct);
       const ms = memoryStrength(d, course);
       if (!scored.length) {
@@ -2069,9 +2070,11 @@ function viewDashboard(main, u, d) {
           red / amber / green per unit — weakest first.</p>`;
         return;
       }
-      const rbAvg=Math.round(scored.reduce((n,r)=>n+r.pct,0)/scored.length);
+      /* Overall counts unscored units as 0 — averaging only scored units
+         let one studied unit show as whole-course readiness. */
+      const rbAvg=Math.round(rows.reduce((n,r)=>n+(r.pct||0),0)/rows.length);
       rbSetRing(main.querySelector('.rb-dash-ring [data-rb-ring]'),rbAvg);
-      const rbLbl=$('#rb-ready-label'); if(rbLbl) rbLbl.textContent='Average across '+scored.length+' scored units in '+courseLabel(course)+'. Weakest units first, below.';
+      const rbLbl=$('#rb-ready-label'); if(rbLbl) rbLbl.textContent='Across all '+rows.length+' units in '+courseLabel(course)+' ('+scored.length+' started; unstarted units count as 0%). Weakest units first, below.';
       el.innerHTML = `<p class="small">${esc(courseLabel(course))}${ms ? ' · Memory Strength ' + ms.pct + '%' : ''}
         ${ms && ms.due ? ' · <a href="/app/study?due=1" data-link>' + ms.due + ' due today</a>' : ''}</p>` +
         scored.slice(0, 6).map(r => `<div class="row"><span><strong style="color:var(--heading)">${esc(r.title)}</strong><br>
@@ -2414,6 +2417,10 @@ function seDistractors(pool, correct, n, pick) {
    0/new = MCQ, 1/familiar = cloze or true/false, 2+ = typed recall.
    Falls back through enabled formats until one can be built. */
 function seMakeQuestion(item, pool, glossTerms, stage, settings, forceFormat) {
+  /* Misconceptions build no question in any format until polarity is
+     tagged in the data (see truefalse note below): a cloze blank inside
+     a false statement would present it as fact just as surely. */
+  if (item.kind === 'misconception') return null;
   const s = Object.assign(seDefaultSettings(), settings || {});
   const terms = pool.filter(i => i.kind === 'term' || i.kind === 'deckcard');
   const tryFormats = [];
@@ -2476,8 +2483,14 @@ function seMakeQuestion(item, pool, glossTerms, stage, settings, forceFormat) {
       }
     }
     if (fmt === 'truefalse') {
-      if (item.kind === 'misconception') return { item, format: 'truefalse',
-        prompt: item.prompt, answer: 'False' };
+      /* Misconceptions are NOT served as true/false: the data mixes false
+         statements with true corrections ("Plant mass comes mainly from
+         CO2, not soil"), and polarity is untagged, so marking every one
+         "False" taught wrong answers (audit 21 Dec 2026). They stay in
+         the pool for a future polarity-tagged format; until then no
+         question is built from them, so a true correction can never be
+         marked wrong. */
+      if (item.kind === 'misconception') continue;
       if (item.kind === 'keypoint') return { item, format: 'truefalse',
         prompt: item.prompt, answer: 'True' };
       if (item.kind === 'term') {
@@ -2509,9 +2522,21 @@ function seBuildRound(d, course, pool, opts) {
   let items = pool.filter(i => opts.includeExam || i.kind !== 'question');
   if (opts.topic) {
     const t = opts.topic.toLowerCase();
-    const filtered = items.filter(i => (i.topic || '').toLowerCase() === t ||
-      (i.topic || '').toLowerCase().includes(t) || t.includes((i.topic || '').toLowerCase()) && i.topic);
-    if (filtered.length >= 4) items = filtered;
+    /* Exact topic first; fuzzy substring only as fallback, and never for
+       short topic codes — a flashcard tagged "B" substring-matches any
+       unit title containing the letter b, flooding topic rounds with
+       off-topic cards. Misconceptions don't count toward the pool size
+       because they build no question (polarity untagged). */
+    const exact = items.filter(i => i.kind !== 'misconception' &&
+      (i.topic || '').toLowerCase() === t);
+    if (exact.length >= 4) items = exact;
+    else {
+      const filtered = items.filter(i => {
+        const it = (i.topic || '').toLowerCase();
+        return it === t || it.includes(t) || (it.length >= 4 && t.includes(it));
+      });
+      if (filtered.length >= 4) items = filtered;
+    }
   }
   if (opts.subtopic) {
     const filtered = items.filter(i => i.subtopic === opts.subtopic);
@@ -2547,17 +2572,18 @@ function seBuildRound(d, course, pool, opts) {
   }
   return queue;
 }
-/* Mastery % for a set of items: stage-weighted, coverage-aware.
-   Unseen items count 0, so % only climbs by answering. */
+/* Mastery % for a set of items: stage-weighted over the WHOLE set.
+   Unseen items count 0, so % reflects real coverage of the unit/course
+   (the old best-40 denominator let 40 easy items show ~100% of a
+   several-hundred-item pool — audit 21 Dec 2026). Exam questions are
+   excluded (self-marked in Test mode) and misconceptions are excluded
+   while they are not served (see seMakeQuestion), so neither drags or
+   inflates the figure. */
 function seMastery(d, course, items) {
-  const usable = items.filter(i => i.kind !== 'question');
+  const usable = items.filter(i => i.kind !== 'question' && i.kind !== 'misconception');
   if (!usable.length) return 0;
-  const denom = Math.min(usable.length, 40);
-  const sorted = usable.slice().sort((a, b) =>
-    seStageOf(d, course, b) - seStageOf(d, course, a));
-  const sum = sorted.slice(0, denom)
-    .reduce((n, i) => n + seStageOf(d, course, i) / 4, 0);
-  return Math.round(sum / denom * 100);
+  const sum = usable.reduce((n, i) => n + Math.min(seStageOf(d, course, i), 4) / 4, 0);
+  return Math.round(sum / usable.length * 100);
 }
 function seDailyTarget(d) {
   const mins = (d.onboarding && d.onboarding.dailyGoalMins) || 20;
@@ -4792,8 +4818,10 @@ function viewCourseworkUnit(main, d) {
             : Object.entries(gd).map(([g, t]) => g + ': ' + (typeof t === 'string' ? t : '')).join('\n');
           const prompt = 'COURSEWORK CRITERIA CHECK. You are an examiner giving feedback only. ' +
             'INTEGRITY RULE: never write, rewrite or improve the student\'s assessed work, never provide sentences to copy. ' +
-            'For EACH criterion below reply: code, MET or NOT YET, a short quote from the draft as evidence (or "no evidence found"), and one next fix. ' +
-            'Finish with the grade the draft currently sits at and the single highest-value fix.\n\n' +
+            'For EACH criterion below reply only: code, MET or NOT YET, a short quote from the draft as evidence (or "no evidence found"), and one next fix described in your own words. ' +
+            'Do NOT give a numeric score, marks per criterion, a total, or a predicted grade — BTEC criteria are met or not yet, they are not worth marks. ' +
+            'Do NOT invent statistics, company facts or evidence; if evidence would help, say what kind the student should find themselves. ' +
+            'Finish with the single highest-value fix only.\n\n' +
             'Unit ' + selected.number + ': ' + selected.title + ' (' + courseLabel(course) + ')\nCriteria:\n' + critList +
             '\n\nSTUDENT DRAFT:\n' + draft;
           let reply = null;
@@ -4830,7 +4858,7 @@ function viewCourseworkUnit(main, d) {
 }
 
 /* ---------------- readiness by unit (dashboard) ---------------- */
-function readinessRows(d, course, core) {
+function readinessRows(d, course, core, pool) {
   ensureData(d);
   const outcomes = Object.values(d.outcomes).filter(o => o.course === courseKey(course));
   return core.topics.map((t, ti) => {
@@ -4841,17 +4869,18 @@ function readinessRows(d, course, core) {
       o.topic.toLowerCase().includes(t.title.toLowerCase().slice(0, 14)) ||
       t.title.toLowerCase().includes(String(o.topic).toLowerCase().slice(0, 14))));
     const attempts = rel.reduce((n, o) => n + o.right + o.wrong, 0);
-    const accuracy = attempts ? rel.reduce((n, o) => n + o.right, 0) / attempts : null;
     const ticked = Object.keys(d.criteriaTicks).filter(k =>
       k.startsWith(courseKey(course) + '|') &&
       t.title.toLowerCase().includes('unit ' + (k.split('|')[1] || '').replace('U', ''))).length;
+    /* Coverage, not accuracy: one correct answer used to read as ~50%
+       ready. Readiness = half item mastery over the unit's whole pool
+       (unseen = 0, via seMastery) + half lessons completed. Criteria
+       ticks no longer inflate it (no honest denominator here). */
     let pct = null;
-    const parts = [];
-    if (accuracy !== null) parts.push(accuracy);
-    if (subTotal) parts.push(subDone / subTotal);
-    if (ticked) parts.push(Math.min(1, ticked / 8));
-    if (parts.length && (attempts || subDone || ticked)) {
-      pct = Math.round(parts.reduce((a, b) => a + b, 0) / parts.length * 100);
+    if (attempts || subDone) {
+      const mastery = pool ? seMastery(d, course, pool.filter(i => i.topic === t.title)) / 100 : 0;
+      const lessons = subTotal ? subDone / subTotal : 0;
+      pct = Math.round((mastery + lessons) / 2 * 100);
     }
     return { title: t.title, pct, attempts, subDone, subTotal };
   });

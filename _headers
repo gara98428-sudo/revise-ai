@@ -11,3 +11,5 @@
   Cache-Control: public, max-age=0, must-revalidate
 /app
   Cache-Control: public, max-age=0, must-revalidate
+/app/*
+  Cache-Control: public, max-age=0, must-revalidate
