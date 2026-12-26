@@ -113,6 +113,26 @@ assert.ok(sport.topics.some(t => t.title.includes('Outdoor and Adventurous Activ
   'Sport Learn topics must include official Unit 27');
 assert.ok(!JSON.stringify(sport).includes("The Athlete's Lifestyle"),
   'Sport data must not keep the incorrect Unit 27 title');
+const sportU24 = (sport.units || []).find(u => Number(u.number) === 24);
+assert.equal(sportU24 && sportU24.title, 'Sports Performance Analysis');
+assert.ok(!(sport.units || []).some(u => Number(u.number) === 28),
+  'Sport must not list Sports Performance Analysis as Unit 28');
+const sportCriteria = readJSON('data/criteria/sport.json');
+const sportCrit24 = (sportCriteria.units || []).find(u => Number(u.number) === 24);
+assert.equal(sportCrit24 && sportCrit24.title, 'Sports Performance Analysis');
+
+const agriculture = readJSON('data/btec/agriculture.json');
+const agU28 = (agriculture.units || []).find(u => Number(u.number) === 28);
+assert.equal(agU28 && agU28.title, 'Applied Agricultural Farming Practice');
+assert.equal(agU28 && agU28.assessment, 'internal');
+
+const creative = readJSON('data/btec/creative-media-production.json');
+const creativeU4 = (creative.units || []).find(u => Number(u.number) === 4);
+assert.equal(creativeU4 && creativeU4.title, 'Pre Production Portfolio');
+
+const enterprise = readJSON('data/btec/enterprise-and-entrepreneurship.json');
+const enterpriseU10 = (enterprise.units || []).find(u => Number(u.number) === 10);
+assert.equal(enterpriseU10 && enterpriseU10.title, 'Recruitment and Selection Process');
 
 const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 assert.match(app, /function overlayHTML/);
