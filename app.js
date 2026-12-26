@@ -1083,7 +1083,12 @@ async function syncDown() {
     } else {
       await Backend.pushState(data(), u.name);
     }
-  } catch (e) { /* offline / RLS not set up yet: local cache keeps working */ }
+  } catch (e) {
+    /* Keep the local cache usable offline, but do not pretend the account synced. */
+    if (Backend.syncStatus && Backend.syncStatus().state !== 'error') {
+      /* loadRemoteState already records HTTP failures; network errors land here. */
+    }
+  }
 }
 function addXP(d, n) { ensureData(d); d.xp += n; d.coins = (d.coins||0) + Math.max(1, Math.ceil(n/2)); d.activity[6] += n; touchStreak(d); }
 
@@ -1108,11 +1113,35 @@ function currentCourse(d, catalog) {
   return course;
 }
 const courseLabel = c => c.level + ' ' + c.subject + ' · ' + c.boardLabel + (c.specCode ? ' (' + c.specCode + ')' : '');
+function overlayInner(overlay) {
+  return overlay && overlay.overlay && typeof overlay.overlay === 'object' ? overlay.overlay : null;
+}
+function overlayPracticals(overlay) {
+  const inner = overlayInner(overlay);
+  const raw = inner && inner.required_practicals;
+  if (!raw) return null;
+  const list = Array.isArray(raw) ? raw : [raw];
+  const practicals = list.map(item => {
+    if (item && typeof item === 'object') {
+      return { name: String(item.name || item.title || '').trim(),
+               detail: String(item.detail || item.description || '').trim() };
+    }
+    const text = String(item || '').trim();
+    return text ? { name: text, detail: '' } : null;
+  }).filter(p => p && p.name);
+  return practicals.length ? practicals : null;
+}
+function applyOverlayToCore(core, overlay) {
+  if (!core) return core;
+  const practicals = overlayPracticals(overlay);
+  if (!practicals) return core;
+  return Object.assign({}, core, { practicals });
+}
 function loadCourseData(course) {
   return Promise.all([
     fetchJSON(course.dataPath),
-    course.overlayPath ? fetchJSON(course.overlayPath).catch(() => null) : Promise.resolve(null)
-  ]).then(([core, overlay]) => ({ core, overlay }));
+    course.overlayPath ? fetchJSON(course.overlayPath) : Promise.resolve(null)
+  ]).then(([core, overlay]) => ({ core: applyOverlayToCore(core, overlay), overlay }));
 }
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const loadingHTML = what => `<div class="card" aria-label="Loading ${esc(what)}">${skeletonHTML(3)}</div>`;
@@ -1144,8 +1173,20 @@ function mountCoursePicker(el, d, onChange) {
         <p class="small mt">${course.counts.flashcards} flashcards · ${course.counts.questions} questions ·
           ${course.counts.subtopics} lesson topics · ${course.counts.glossary} glossary terms</p>
         ${suiteNote(course)}
+        <div id="picker-overlay">${course.overlayPath ? '<p class="small mt">Loading exam-board details…</p>' : ''}</div>
         <p class="picker-close-row mt"><button type="button" class="btn btn-green btn-sm" data-picker-close>Done</button></p>
         </div></div>`;
+      const overlaySlot = el.querySelector('#picker-overlay');
+      if (overlaySlot && course.overlayPath) {
+        fetchJSON(course.overlayPath).then(ov => {
+          const slot = el.querySelector('#picker-overlay');
+          if (!slot) return;
+          slot.outerHTML = overlayHTML(course, ov) || '';
+        }).catch(() => {
+          const slot = el.querySelector('#picker-overlay');
+          if (slot) slot.innerHTML = '<p class="small mt">Could not load this board\'s specification details.</p>';
+        });
+      }
       const card = el.querySelector('.picker-card');
       const openBtn = el.querySelector('[data-picker-open]');
       if (openBtn) openBtn.onclick = () => {
@@ -1178,17 +1219,50 @@ function mountCoursePicker(el, d, onChange) {
   }).catch(() => { el.innerHTML = errorHTML('the subject list'); });
 }
 function overlayHTML(course, overlay) {
-  if (!overlay || !overlay.overlay) return '';
-  const o = overlay.overlay;
-  const pretty = k => k.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
-  const val = v => (Array.isArray(v) ? v : [v]).map(x =>
-    /^https?:\/\//.test(x) ? `<a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a>` : esc(x)).join('<br>');
-  const rows = Object.entries(o)
-    .filter(([k]) => !['board', 'spec_code', 'status', 'availability'].includes(k))
-    .slice(0, 8)
-    .map(([k, v]) => `<div class="row"><span><strong style="color:var(--heading)">${esc(pretty(k))}</strong><br>
-      <span class="small">${val(v)}</span></span></div>`).join('');
-  return `<div class="card mt"><h2>${esc(courseLabel(course))}</h2>${rows}</div>`;
+  const o = overlayInner(overlay);
+  if (!o) return '';
+  const pretty = k => k.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase())
+    .replace(/\bAo\b/g, 'AO');
+  const linkify = s => esc(s).replace(/https?:\/\/[^\s<]+/g, url =>
+    `<a href="${url}" target="_blank" rel="noopener">${url}</a>`);
+  const cleanLine = line => {
+    const raw = String(line || '').trim();
+    const m = raw.match(/^(paper|route|code|topics|content|duration|marks|weighting|tiers|sections|question_types|spec_code|qualification_number|qualification|size|glh|structure)\s*:\s*(.*)$/i);
+    if (!m) return raw;
+    const label = m[1].replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+    if (/^(paper|route|qualification)$/i.test(m[1])) return m[2].trim();
+    if (m[2].trim().toLowerCase().startsWith(m[1].toLowerCase())) return m[2].trim();
+    return label + ': ' + m[2].trim();
+  };
+  const tidy = s => {
+    s = String(s == null ? '' : s).trim();
+    /* build-data.py caps overlay strings, which can cut a sentence mid-word. */
+    if (s.length >= 480 && /[A-Za-z0-9]$/.test(s)) {
+      const cut = Math.max(s.lastIndexOf('. '), s.lastIndexOf('\n'), s.lastIndexOf('; '));
+      if (cut > 80) s = s.slice(0, cut + 1).trim();
+    }
+    return s;
+  };
+  const val = v => (Array.isArray(v) ? v : [v]).map(x => {
+    const s = tidy(x);
+    if (/^https?:\/\//.test(s)) return `<a href="${esc(s)}" target="_blank" rel="noopener">${esc(s)}</a>`;
+    return s.split('\n').map(cleanLine).filter(Boolean).map(linkify).join('<br>');
+  }).join('<br>');
+  const preferred = ['qualification', 'papers', 'components', 'assessment_overview', 'sizes',
+    'required_practicals', 'examined_topics', 'topic_mapping', 'differences_from_core',
+    'topic_differences', 'options', 'optional_topics', 'exam_technique', 'routes',
+    'route_note', 'suite', 'official_subject_page', 'official_past_papers', 'official_links'];
+  const skip = new Set(['board', 'spec_code', 'spec_codes', 'status', 'availability']);
+  const keys = [];
+  preferred.forEach(k => { if (o[k] != null && o[k] !== '' && !keys.includes(k)) keys.push(k); });
+  Object.keys(o).forEach(k => { if (!skip.has(k) && !keys.includes(k)) keys.push(k); });
+  const rows = keys.slice(0, 12).map(k => `<div class="row"><span><strong style="color:var(--heading)">${esc(pretty(k))}</strong><br>
+      <span class="small">${val(o[k])}</span></span></div>`).join('');
+  if (!rows) return '';
+  const spec = course.specCode || overlay.specCode || o.spec_code || '';
+  return `<details class="card mt overlay-card" open><summary><strong>${esc(course.boardLabel)} specification</strong>
+    <span class="small"> — ${esc(course.level)} ${esc(course.subject)}${spec ? ' · ' + esc(spec) : ''}</span></summary>
+    ${rows}</details>`;
 }
 
 /* ---------------- router ---------------- */
@@ -5032,7 +5106,7 @@ function viewLearn(main, d) {
   mountCoursePicker($('#learn-picker'), d, course => {
     const zone = $('#learn-zone');
     zone.innerHTML = loadingHTML(course.subject + ' units');
-    loadCourseData(course).then(({ core }) => {
+    loadCourseData(course).then(({ core, overlay }) => {
       if (!$('#learn-zone')) return;
       const pool = seBuildItems(core);
       const total = core.topics.reduce((n, t) => n + t.subtopics.length, 0);
@@ -5444,7 +5518,7 @@ function viewQuizzes(main, d) {
   mountCoursePicker($('#quiz-picker'), d, course => {
     const zone = $('#quiz-zone');
     zone.innerHTML = loadingHTML(course.subject + ' quizzes');
-    loadCourseData(course).then(({ core }) => {
+    loadCourseData(course).then(({ core, overlay }) => {
       if (!$('#quiz-zone')) return;
       const pool = seBuildItems(core);
       const topics = core.topics.map(t => t.title);
@@ -5739,7 +5813,7 @@ function loadCoursework(course) {
     loadCourseData(course),
     course.criteriaPath ? fetchJSON(course.criteriaPath).catch(() => null)
       : fetchJSON('data/criteria/' + course.slug + '.json').catch(() => null)
-  ]).then(([{ core }, criteriaDoc]) => ({ core, criteriaUnits: normaliseCriteria(criteriaDoc) }));
+  ]).then(([{ core, overlay }, criteriaDoc]) => ({ core, overlay, criteriaUnits: normaliseCriteria(criteriaDoc) }));
 }
 function critUnitFor(criteriaUnits, u) {
   if (!criteriaUnits) return null;
@@ -5761,7 +5835,7 @@ function viewCoursework(main, d) {
       return;
     }
     zone.innerHTML = loadingHTML(course.subject + ' units');
-    loadCoursework(course).then(({ core, criteriaUnits }) => {
+    loadCoursework(course).then(({ core, overlay, criteriaUnits }) => {
       if (!$('#cw-zone')) return;
       const units = courseworkUnits(course, core);
       if (!units.length) { zone.innerHTML = errorHTML('units for this subject'); return; }

@@ -51,11 +51,15 @@
   function user() { return session && session.user ? session.user : null; }
 
   function authHeaders(extra) {
+    /* PostgREST and Auth both expect apikey. Send the user JWT when signed
+       in; otherwise send the public anon/publishable key as Bearer so the
+       request is never treated as an unauthenticated anonymous role. */
+    const bearer = (session && session.access_token) || (config && config.supabaseAnonKey) || '';
     return Object.assign({
       apikey: config.supabaseAnonKey,
+      Authorization: 'Bearer ' + bearer,
       'content-type': 'application/json'
-    }, session && session.access_token
-      ? { Authorization: 'Bearer ' + session.access_token } : {}, extra || {});
+    }, extra || {});
   }
 
   async function readJson(r) { try { return await r.json(); } catch (e) { return null; } }
@@ -70,7 +74,7 @@
   async function loadConfig() {
     try {
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), 2500) : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
       const r = await fetchFn()('/api/config', ctrl ? { signal: ctrl.signal } : undefined);
       if (timer) clearTimeout(timer);
       if (!r.ok) return null;
@@ -358,7 +362,11 @@
       rest('profiles?id=eq.' + id + '&select=id,display_name,xp,streak,selected_course,updated_at'),
       rest('user_state?user_id=eq.' + id + '&select=state,updated_at')
     ]);
-    if (!pr.ok || !sr.ok) throw apiError(!pr.ok ? pr.status : sr.status, null, 'Could not load your saved progress.');
+    if (!pr.ok || !sr.ok) {
+      const status = !pr.ok ? pr.status : sr.status;
+      setSync('error', 'load failed (' + status + ')');
+      throw apiError(status, null, 'Could not load your saved progress.');
+    }
     const profiles = await readJson(pr), states = await readJson(sr);
     setSync('saved');
     return {
@@ -419,7 +427,7 @@
     updatePassword, updateDisplayName, deleteSavedData,
     loadRemoteState, pushState, scheduleSync, leaderboard,
     syncStatus, onSync, authEvent,
-    _test: { normaliseSession, apiError, parseAuthHash, get config() { return config; },
+    _test: { normaliseSession, apiError, parseAuthHash, authHeaders, get config() { return config; },
              setConfig(c) { config = c; }, setSession(s) { session = s; } }
   };
   global.ReviseAIBackend = api;
