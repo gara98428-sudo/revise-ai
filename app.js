@@ -1225,9 +1225,14 @@ function overlayHTML(course, overlay) {
     .replace(/\bAo\b/g, 'AO');
   const linkify = s => esc(s).replace(/https?:\/\/[^\s<]+/g, url =>
     `<a href="${url}" target="_blank" rel="noopener">${url}</a>`);
-  const cleanLine = line => String(line || '')
-    .replace(/^(paper|route|code|topics|content|duration|marks|weighting|tiers|sections|question_types|spec_code|qualification_number|qualification|size|glh|structure)\s*:\s*/i, '')
-    .trim();
+  const cleanLine = line => {
+    const raw = String(line || '').trim();
+    const m = raw.match(/^(paper|route|code|topics|content|duration|marks|weighting|tiers|sections|question_types|spec_code|qualification_number|qualification|size|glh|structure)\s*:\s*(.*)$/i);
+    if (!m) return raw;
+    const label = m[1].replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+    if (/^(paper|route|qualification)$/i.test(m[1])) return m[2].trim();
+    return label + ': ' + m[2].trim();
+  };
   const tidy = s => {
     s = String(s == null ? '' : s).trim();
     /* build-data.py caps overlay strings, which can cut a sentence mid-word. */
