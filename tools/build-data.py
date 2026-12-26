@@ -377,6 +377,41 @@ def spec_code(overlay, subject_json):
                 return v.strip()
             if isinstance(v, list) and v:
                 return ", ".join(str(x) for x in v)
+        codes = src.get("spec_codes")
+        if isinstance(codes, list) and codes:
+            cleaned = [str(x).strip() for x in codes if str(x).strip()]
+            if cleaned and all(re.fullmatch(r"[A-Z0-9][A-Z0-9/.-]{1,24}", x) for x in cleaned):
+                return ", ".join(cleaned)
+        if isinstance(codes, str) and codes.strip():
+            found = re.findall(
+                r"(?:spec_code|specification_code)\s*:\s*([A-Z0-9][A-Z0-9/.-]{1,20})",
+                codes, re.I)
+            if not found:
+                found = re.findall(
+                    r"\b(?:[0-9]{4}|[0-9][A-Z]{2}[0-9]|[A-Z][0-9]{3}|[A-Z]{1,2}[0-9]{3}QS)\b",
+                    codes)
+            if found:
+                uniq = []
+                for item in found:
+                    if item not in uniq:
+                        uniq.append(item)
+                return " / ".join(uniq)
+        routes = src.get("routes")
+        blob = ""
+        if isinstance(routes, list):
+            blob = "\n".join(str(x) for x in routes)
+        elif isinstance(routes, str):
+            blob = routes
+        if blob:
+            found = re.findall(
+                r"(?:spec_code|specification_code)\s*:\s*([A-Z0-9][A-Z0-9/.-]{1,20})",
+                blob, re.I)
+            if found:
+                uniq = []
+                for item in found:
+                    if item not in uniq:
+                        uniq.append(item)
+                return " / ".join(uniq)
     return None
 
 

@@ -71,6 +71,7 @@ await ok('signUp: posts name in user_metadata, session saved + mirrored', async 
   assert.equal(res.needsConfirmation, false);
   assert.ok(calls[0].url.startsWith(SB + '/auth/v1/signup?redirect_to='));
   assert.equal(calls[0].opts.headers.apikey, 'anon-key');
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer anon-key');
   assert.deepEqual(JSON.parse(calls[0].opts.body).data, { name: 'Alex Smith', full_name: 'Alex Smith' });
   assert.equal(JSON.parse(store.get('reviseai_session')).email, 'a@school.com');
   assert.equal(JSON.parse(store.get('reviseai_users'))['a@school.com'].name, 'Alex Smith');
@@ -109,6 +110,7 @@ await ok('pushState: upserts profile + user_state with JWT', async () => {
   assert.ok(calls[0].url.includes('/rest/v1/profiles?on_conflict=id'));
   assert.ok(calls[1].url.includes('/rest/v1/user_state?on_conflict=user_id'));
   assert.equal(calls[0].opts.headers.Authorization, 'Bearer at2');
+  assert.equal(calls[0].opts.headers.apikey, 'anon-key');
   assert.equal(JSON.parse(calls[0].opts.body).xp, 250);
   assert.equal(JSON.parse(calls[1].opts.body).state.xp, 250);
 });

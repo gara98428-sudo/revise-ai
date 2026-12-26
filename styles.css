@@ -825,6 +825,8 @@ html[data-theme="dark"] .auth-shell{background:
 .mini-btn{width:44px;height:44px;border-radius:14px;border-color:var(--rb-hair)}
 .avatar{border-color:var(--card)}
 .picker-card{border:1px solid var(--rb-hair)}
+.overlay-card .row{align-items:flex-start}
+.overlay-card .small{white-space:pre-wrap}
 @media(max-width:899px){
   .picker-card.sheet-open{background:var(--rb-glass);border-radius:32px 32px 0 0;
     backdrop-filter:blur(22px) saturate(1.6);-webkit-backdrop-filter:blur(22px) saturate(1.6)}

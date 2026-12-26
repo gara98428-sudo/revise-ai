@@ -492,9 +492,18 @@ await ok('PWA: manifest, icons, service worker, install UX wired', () => {
   const sizes = man.icons.map(i => i.sizes + ':' + (i.purpose || 'any'));
   assert.ok(sizes.includes('192x192:any') && sizes.includes('512x512:any')
     && sizes.includes('512x512:maskable'), 'manifest icons incomplete: ' + sizes);
+  const iconFn = fs.readFileSync(path.join(root, 'functions/icons/[name].js'), 'utf8');
   for (const [file, px] of [['icons/icon-192.png', 192], ['icons/icon-512.png', 512],
       ['icons/maskable-512.png', 512], ['icons/apple-touch-icon.png', 180]]) {
-    const buf = fs.readFileSync(path.join(root, file));
+    const disk = path.join(root, file);
+    let buf;
+    if (fs.existsSync(disk)) buf = fs.readFileSync(disk);
+    else {
+      const name = path.basename(file);
+      const m = iconFn.match(new RegExp('"' + name.replace('.', '\\.') + '":\\s*"([^"]+)"'));
+      assert.ok(m, 'missing icon ' + name + ' in functions/icons/[name].js');
+      buf = Buffer.from(m[1], 'base64');
+    }
     assert.equal(buf.toString('ascii', 1, 4), 'PNG', file + ' not PNG');
     assert.equal(buf.readUInt32BE(16), px, file + ' width');
     assert.equal(buf.readUInt32BE(20), px, file + ' height');
@@ -534,6 +543,17 @@ await ok('Gizmo features: HUD, decks, create sheet, live, coins/keys', async () 
       /livePulse/])
     assert.match(css, needle, String(needle));
   assert.ok(!/Set Tasks/.test(app), 'Set Tasks must stay removed');
+});
+
+await ok('board overlays render and course loader does not swallow missing overlays', () => {
+  const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  assert.match(app, /function overlayHTML/);
+  assert.match(app, /overlayHTML\(course, overlay\)/);
+  assert.match(app, /picker-overlay/);
+  assert.match(app, /applyOverlayToCore/);
+  assert.doesNotMatch(app, /overlayPath\)\.catch\(\(\) => null\)/);
+  const learn = app.slice(app.indexOf('function viewLearn'), app.indexOf('function viewLearnUnit'));
+  assert.match(learn, /overlayHTML\(course, overlay\)/);
 });
 
 await ok('youtube caption parsing + id extraction', async () => {

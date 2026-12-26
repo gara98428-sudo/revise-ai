@@ -1083,7 +1083,12 @@ async function syncDown() {
     } else {
       await Backend.pushState(data(), u.name);
     }
-  } catch (e) { /* offline / RLS not set up yet: local cache keeps working */ }
+  } catch (e) {
+    /* Keep the local cache usable offline, but do not pretend the account synced. */
+    if (Backend.syncStatus && Backend.syncStatus().state !== 'error') {
+      /* loadRemoteState already records HTTP failures; network errors land here. */
+    }
+  }
 }
 function addXP(d, n) { ensureData(d); d.xp += n; d.coins = (d.coins||0) + Math.max(1, Math.ceil(n/2)); d.activity[6] += n; touchStreak(d); }
 
@@ -1108,11 +1113,35 @@ function currentCourse(d, catalog) {
   return course;
 }
 const courseLabel = c => c.level + ' ' + c.subject + ' · ' + c.boardLabel + (c.specCode ? ' (' + c.specCode + ')' : '');
+function overlayInner(overlay) {
+  return overlay && overlay.overlay && typeof overlay.overlay === 'object' ? overlay.overlay : null;
+}
+function overlayPracticals(overlay) {
+  const inner = overlayInner(overlay);
+  const raw = inner && inner.required_practicals;
+  if (!raw) return null;
+  const list = Array.isArray(raw) ? raw : [raw];
+  const practicals = list.map(item => {
+    if (item && typeof item === 'object') {
+      return { name: String(item.name || item.title || '').trim(),
+               detail: String(item.detail || item.description || '').trim() };
+    }
+    const text = String(item || '').trim();
+    return text ? { name: text, detail: '' } : null;
+  }).filter(p => p && p.name);
+  return practicals.length ? practicals : null;
+}
+function applyOverlayToCore(core, overlay) {
+  if (!core) return core;
+  const practicals = overlayPracticals(overlay);
+  if (!practicals) return core;
+  return Object.assign({}, core, { practicals });
+}
 function loadCourseData(course) {
   return Promise.all([
     fetchJSON(course.dataPath),
-    course.overlayPath ? fetchJSON(course.overlayPath).catch(() => null) : Promise.resolve(null)
-  ]).then(([core, overlay]) => ({ core, overlay }));
+    course.overlayPath ? fetchJSON(course.overlayPath) : Promise.resolve(null)
+  ]).then(([core, overlay]) => ({ core: applyOverlayToCore(core, overlay), overlay }));
 }
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const loadingHTML = what => `<div class="card" aria-label="Loading ${esc(what)}">${skeletonHTML(3)}</div>`;
@@ -1144,8 +1173,20 @@ function mountCoursePicker(el, d, onChange) {
         <p class="small mt">${course.counts.flashcards} flashcards · ${course.counts.questions} questions ·
           ${course.counts.subtopics} lesson topics · ${course.counts.glossary} glossary terms</p>
         ${suiteNote(course)}
+        <div id="picker-overlay">${course.overlayPath ? '<p class="small mt">Loading exam-board details…</p>' : ''}</div>
         <p class="picker-close-row mt"><button type="button" class="btn btn-green btn-sm" data-picker-close>Done</button></p>
         </div></div>`;
+      const overlaySlot = el.querySelector('#picker-overlay');
+      if (overlaySlot && course.overlayPath) {
+        fetchJSON(course.overlayPath).then(ov => {
+          const slot = el.querySelector('#picker-overlay');
+          if (!slot) return;
+          slot.outerHTML = overlayHTML(course, ov) || '';
+        }).catch(() => {
+          const slot = el.querySelector('#picker-overlay');
+          if (slot) slot.innerHTML = '<p class="small mt">Could not load this board\'s specification details.</p>';
+        });
+      }
       const card = el.querySelector('.picker-card');
       const openBtn = el.querySelector('[data-picker-open]');
       if (openBtn) openBtn.onclick = () => {
@@ -1178,17 +1219,28 @@ function mountCoursePicker(el, d, onChange) {
   }).catch(() => { el.innerHTML = errorHTML('the subject list'); });
 }
 function overlayHTML(course, overlay) {
-  if (!overlay || !overlay.overlay) return '';
-  const o = overlay.overlay;
+  const o = overlayInner(overlay);
+  if (!o) return '';
   const pretty = k => k.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
-  const val = v => (Array.isArray(v) ? v : [v]).map(x =>
-    /^https?:\/\//.test(x) ? `<a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a>` : esc(x)).join('<br>');
-  const rows = Object.entries(o)
-    .filter(([k]) => !['board', 'spec_code', 'status', 'availability'].includes(k))
-    .slice(0, 8)
-    .map(([k, v]) => `<div class="row"><span><strong style="color:var(--heading)">${esc(pretty(k))}</strong><br>
-      <span class="small">${val(v)}</span></span></div>`).join('');
-  return `<div class="card mt"><h2>${esc(courseLabel(course))}</h2>${rows}</div>`;
+  const val = v => (Array.isArray(v) ? v : [v]).map(x => {
+    const s = String(x == null ? '' : x);
+    return /^https?:\/\//.test(s) ? `<a href="${esc(s)}" target="_blank" rel="noopener">${esc(s)}</a>` : esc(s);
+  }).join('<br>');
+  const preferred = ['qualification', 'papers', 'components', 'assessment_overview', 'sizes',
+    'required_practicals', 'examined_topics', 'topic_mapping', 'differences_from_core',
+    'topic_differences', 'options', 'optional_topics', 'exam_technique', 'routes',
+    'route_note', 'suite', 'official_subject_page', 'official_past_papers', 'official_links'];
+  const skip = new Set(['board', 'spec_code', 'spec_codes', 'status', 'availability']);
+  const keys = [];
+  preferred.forEach(k => { if (o[k] != null && o[k] !== '' && !keys.includes(k)) keys.push(k); });
+  Object.keys(o).forEach(k => { if (!skip.has(k) && !keys.includes(k)) keys.push(k); });
+  const rows = keys.slice(0, 12).map(k => `<div class="row"><span><strong style="color:var(--heading)">${esc(pretty(k))}</strong><br>
+      <span class="small">${val(o[k])}</span></span></div>`).join('');
+  if (!rows) return '';
+  const spec = course.specCode || overlay.specCode || o.spec_code || '';
+  return `<div class="card mt overlay-card"><h2>${esc(course.boardLabel)} specification</h2>
+    <p class="small">${esc(course.level)} ${esc(course.subject)}${spec ? ' · ' + esc(spec) : ''}</p>
+    ${rows}</div>`;
 }
 
 /* ---------------- router ---------------- */
@@ -2283,6 +2335,7 @@ function viewPlanner(main, d) {
   main.innerHTML = `
     ${head('Exam Ready', 'Tell us the exact exam date. Your plan is personalised: weakest high-yield topics first, built backwards from the date. Inside 14 days it switches to cram mode — triaged topics and compressed review intervals.')}
     <div id="planner-picker"></div>
+    <div id="planner-overlay"></div>
     <div class="card mt"><h2>Add an exam</h2>
       <form id="exam-form">
         <label for="e-date">Exam date</label>
@@ -2301,7 +2354,18 @@ function viewPlanner(main, d) {
         <p class="mt"><button class="btn btn-grad" type="submit">Build my plan</button></p>
       </form></div>
     <div id="exam-list" class="mt"></div>`;
-  mountCoursePicker($('#planner-picker'), d, c => { course = c; });
+  mountCoursePicker($('#planner-picker'), d, c => {
+    course = c;
+    const slot = $('#planner-overlay');
+    if (!slot) return;
+    if (!c.overlayPath) { slot.innerHTML = ''; return; }
+    slot.innerHTML = loadingHTML('exam board details');
+    fetchJSON(c.overlayPath).then(ov => {
+      if ($('#planner-overlay')) $('#planner-overlay').innerHTML = overlayHTML(c, ov);
+    }).catch(() => {
+      if ($('#planner-overlay')) $('#planner-overlay').innerHTML = errorHTML('exam board details');
+    });
+  });
   function drawList() {
     const listEl = $('#exam-list');
     if (!listEl) return;
@@ -5032,7 +5096,7 @@ function viewLearn(main, d) {
   mountCoursePicker($('#learn-picker'), d, course => {
     const zone = $('#learn-zone');
     zone.innerHTML = loadingHTML(course.subject + ' units');
-    loadCourseData(course).then(({ core }) => {
+    loadCourseData(course).then(({ core, overlay }) => {
       if (!$('#learn-zone')) return;
       const pool = seBuildItems(core);
       const total = core.topics.reduce((n, t) => n + t.subtopics.length, 0);
@@ -5042,6 +5106,7 @@ function viewLearn(main, d) {
         <div class="card"><h2>${esc(courseLabel(course))}</h2>
           <p class="small">${done} of ${total} lessons completed · mastery ${seMastery(d, course, pool)}%</p>
           <div class="bar"><i style="width:${total ? (done / total) * 100 : 0}%"></i></div></div>
+        ${overlayHTML(course, overlay)}
         <div class="unit-list mt">
         ${core.topics.map((t, ti) => {
           const mastery = seMastery(d, course, pool.filter(i => i.topic === t.title));
@@ -5444,7 +5509,7 @@ function viewQuizzes(main, d) {
   mountCoursePicker($('#quiz-picker'), d, course => {
     const zone = $('#quiz-zone');
     zone.innerHTML = loadingHTML(course.subject + ' quizzes');
-    loadCourseData(course).then(({ core }) => {
+    loadCourseData(course).then(({ core, overlay }) => {
       if (!$('#quiz-zone')) return;
       const pool = seBuildItems(core);
       const topics = core.topics.map(t => t.title);
@@ -5472,7 +5537,8 @@ function viewQuizzes(main, d) {
               <strong>Flip cards</strong><span>Classic flashcards with Know / Still-learning piles.</span></a>
             ${due.length ? `<a class="mode-card" href="/app/study?due=1" data-link>
               <strong>Due today (${due.length})</strong><span>Spaced review of what your memory needs now.</span></a>` : ''}
-          </div></div>`;
+          </div></div>
+          ${overlayHTML(course, overlay)}`;
         zone.querySelectorAll('[data-qtopic]').forEach(ch => ch.onclick = () => {
           chosen = ch.dataset.qtopic;
           setPref(d, 'quizTopic', chosen);
@@ -5739,7 +5805,7 @@ function loadCoursework(course) {
     loadCourseData(course),
     course.criteriaPath ? fetchJSON(course.criteriaPath).catch(() => null)
       : fetchJSON('data/criteria/' + course.slug + '.json').catch(() => null)
-  ]).then(([{ core }, criteriaDoc]) => ({ core, criteriaUnits: normaliseCriteria(criteriaDoc) }));
+  ]).then(([{ core, overlay }, criteriaDoc]) => ({ core, overlay, criteriaUnits: normaliseCriteria(criteriaDoc) }));
 }
 function critUnitFor(criteriaUnits, u) {
   if (!criteriaUnits) return null;
@@ -5761,12 +5827,13 @@ function viewCoursework(main, d) {
       return;
     }
     zone.innerHTML = loadingHTML(course.subject + ' units');
-    loadCoursework(course).then(({ core, criteriaUnits }) => {
+    loadCoursework(course).then(({ core, overlay, criteriaUnits }) => {
       if (!$('#cw-zone')) return;
       const units = courseworkUnits(course, core);
       if (!units.length) { zone.innerHTML = errorHTML('units for this subject'); return; }
       zone.innerHTML = `
         <div class="card"><h2>${esc(courseLabel(course))}</h2>${suiteNote(course)}</div>
+        ${overlayHTML(course, overlay)}
         <div class="unit-list mt">
         ${units.map(u => {
           const cu = critUnitFor(criteriaUnits, u);

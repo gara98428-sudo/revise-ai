@@ -26,6 +26,7 @@ page's claims with working local demo data.
 | `backend.js` | Supabase Auth + data sync via direct REST fetch (no CDN/build step); demo fallback when unconfigured |
 | `supabase/schema.sql` | Tables, RLS policies, signup trigger, leaderboard view — paste into Supabase SQL editor |
 | `tools/test-backend.mjs` | Mock tests: config fallback, auth shaping, sync, tutor validation (`node tools/test-backend.mjs`) |
+| `tools/validate-courses.mjs` | Checks all 203 offered courses, overlays, BTEC criteria, counts and backend wiring |
 | `favicon.svg` | Pre-JS favicon fallback; JS swaps in the embedded original logo |
 | `_redirects` | SPA fallback `/* /index.html 200` — fixes the original's Netlify 404 on `/auth` refresh |
 | `_headers` | Basic security headers |
@@ -67,7 +68,9 @@ subjects, 25 GCSE and 27 A-level subjects, 84 live GCSE + 93 live A-level
 board courses (AQA / Pearson Edexcel / OCR / WJEC Eduqas; 31 board/subject
 combinations that do not exist are flagged not-offered in the catalog and
 never shown in the picker). Each subject core ships once; the board overlay
-(spec code, papers, board differences, official links) loads on top.
+(spec code, papers, board differences, official links) loads on top and is
+shown in the subject picker, Learn, Quizzes, Planner and Coursework Coach.
+Validate every course file with `node tools/validate-courses.mjs`.
 
 Rebuild after editing the content library:
 
