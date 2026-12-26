@@ -548,12 +548,10 @@ await ok('Gizmo features: HUD, decks, create sheet, live, coins/keys', async () 
 await ok('board overlays render and course loader does not swallow missing overlays', () => {
   const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
   assert.match(app, /function overlayHTML/);
-  assert.match(app, /overlayHTML\(course, overlay\)/);
   assert.match(app, /picker-overlay/);
+  assert.match(app, /overlayHTML\(course, ov\)/);
   assert.match(app, /applyOverlayToCore/);
   assert.doesNotMatch(app, /overlayPath\)\.catch\(\(\) => null\)/);
-  const learn = app.slice(app.indexOf('function viewLearn'), app.indexOf('function viewLearnUnit'));
-  assert.match(learn, /overlayHTML\(course, overlay\)/);
 });
 
 await ok('youtube caption parsing + id extraction', async () => {

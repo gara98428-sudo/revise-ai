@@ -1221,10 +1221,26 @@ function mountCoursePicker(el, d, onChange) {
 function overlayHTML(course, overlay) {
   const o = overlayInner(overlay);
   if (!o) return '';
-  const pretty = k => k.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
+  const pretty = k => k.replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase())
+    .replace(/\bAo\b/g, 'AO');
+  const linkify = s => esc(s).replace(/https?:\/\/[^\s<]+/g, url =>
+    `<a href="${url}" target="_blank" rel="noopener">${url}</a>`);
+  const cleanLine = line => String(line || '')
+    .replace(/^(paper|route|code|topics|content|duration|marks|weighting|tiers|sections|question_types|spec_code|qualification_number|qualification|size|glh|structure)\s*:\s*/i, '')
+    .trim();
+  const tidy = s => {
+    s = String(s == null ? '' : s).trim();
+    /* build-data.py caps overlay strings, which can cut a sentence mid-word. */
+    if (s.length >= 480 && /[A-Za-z0-9]$/.test(s)) {
+      const cut = Math.max(s.lastIndexOf('. '), s.lastIndexOf('\n'), s.lastIndexOf('; '));
+      if (cut > 80) s = s.slice(0, cut + 1).trim();
+    }
+    return s;
+  };
   const val = v => (Array.isArray(v) ? v : [v]).map(x => {
-    const s = String(x == null ? '' : x);
-    return /^https?:\/\//.test(s) ? `<a href="${esc(s)}" target="_blank" rel="noopener">${esc(s)}</a>` : esc(s);
+    const s = tidy(x);
+    if (/^https?:\/\//.test(s)) return `<a href="${esc(s)}" target="_blank" rel="noopener">${esc(s)}</a>`;
+    return s.split('\n').map(cleanLine).filter(Boolean).map(linkify).join('<br>');
   }).join('<br>');
   const preferred = ['qualification', 'papers', 'components', 'assessment_overview', 'sizes',
     'required_practicals', 'examined_topics', 'topic_mapping', 'differences_from_core',
@@ -1238,9 +1254,9 @@ function overlayHTML(course, overlay) {
       <span class="small">${val(o[k])}</span></span></div>`).join('');
   if (!rows) return '';
   const spec = course.specCode || overlay.specCode || o.spec_code || '';
-  return `<div class="card mt overlay-card"><h2>${esc(course.boardLabel)} specification</h2>
-    <p class="small">${esc(course.level)} ${esc(course.subject)}${spec ? ' · ' + esc(spec) : ''}</p>
-    ${rows}</div>`;
+  return `<details class="card mt overlay-card" open><summary><strong>${esc(course.boardLabel)} specification</strong>
+    <span class="small"> — ${esc(course.level)} ${esc(course.subject)}${spec ? ' · ' + esc(spec) : ''}</span></summary>
+    ${rows}</details>`;
 }
 
 /* ---------------- router ---------------- */
@@ -2335,7 +2351,6 @@ function viewPlanner(main, d) {
   main.innerHTML = `
     ${head('Exam Ready', 'Tell us the exact exam date. Your plan is personalised: weakest high-yield topics first, built backwards from the date. Inside 14 days it switches to cram mode — triaged topics and compressed review intervals.')}
     <div id="planner-picker"></div>
-    <div id="planner-overlay"></div>
     <div class="card mt"><h2>Add an exam</h2>
       <form id="exam-form">
         <label for="e-date">Exam date</label>
@@ -2354,18 +2369,7 @@ function viewPlanner(main, d) {
         <p class="mt"><button class="btn btn-grad" type="submit">Build my plan</button></p>
       </form></div>
     <div id="exam-list" class="mt"></div>`;
-  mountCoursePicker($('#planner-picker'), d, c => {
-    course = c;
-    const slot = $('#planner-overlay');
-    if (!slot) return;
-    if (!c.overlayPath) { slot.innerHTML = ''; return; }
-    slot.innerHTML = loadingHTML('exam board details');
-    fetchJSON(c.overlayPath).then(ov => {
-      if ($('#planner-overlay')) $('#planner-overlay').innerHTML = overlayHTML(c, ov);
-    }).catch(() => {
-      if ($('#planner-overlay')) $('#planner-overlay').innerHTML = errorHTML('exam board details');
-    });
-  });
+  mountCoursePicker($('#planner-picker'), d, c => { course = c; });
   function drawList() {
     const listEl = $('#exam-list');
     if (!listEl) return;
@@ -5106,7 +5110,6 @@ function viewLearn(main, d) {
         <div class="card"><h2>${esc(courseLabel(course))}</h2>
           <p class="small">${done} of ${total} lessons completed · mastery ${seMastery(d, course, pool)}%</p>
           <div class="bar"><i style="width:${total ? (done / total) * 100 : 0}%"></i></div></div>
-        ${overlayHTML(course, overlay)}
         <div class="unit-list mt">
         ${core.topics.map((t, ti) => {
           const mastery = seMastery(d, course, pool.filter(i => i.topic === t.title));
@@ -5537,8 +5540,7 @@ function viewQuizzes(main, d) {
               <strong>Flip cards</strong><span>Classic flashcards with Know / Still-learning piles.</span></a>
             ${due.length ? `<a class="mode-card" href="/app/study?due=1" data-link>
               <strong>Due today (${due.length})</strong><span>Spaced review of what your memory needs now.</span></a>` : ''}
-          </div></div>
-          ${overlayHTML(course, overlay)}`;
+          </div></div>`;
         zone.querySelectorAll('[data-qtopic]').forEach(ch => ch.onclick = () => {
           chosen = ch.dataset.qtopic;
           setPref(d, 'quizTopic', chosen);
@@ -5833,7 +5835,6 @@ function viewCoursework(main, d) {
       if (!units.length) { zone.innerHTML = errorHTML('units for this subject'); return; }
       zone.innerHTML = `
         <div class="card"><h2>${esc(courseLabel(course))}</h2>${suiteNote(course)}</div>
-        ${overlayHTML(course, overlay)}
         <div class="unit-list mt">
         ${units.map(u => {
           const cu = critUnitFor(criteriaUnits, u);

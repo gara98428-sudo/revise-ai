@@ -116,8 +116,8 @@ assert.ok(!JSON.stringify(sport).includes("The Athlete's Lifestyle"),
 
 const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 assert.match(app, /function overlayHTML/);
-assert.match(app, /overlayHTML\(course, overlay\)/);
 assert.match(app, /picker-overlay/);
+assert.match(app, /overlayHTML\(course, ov\)/);
 assert.doesNotMatch(app, /fetchJSON\(course\.overlayPath\)\.catch\(\(\) => null\)/);
 
 const backendSrc = fs.readFileSync(path.join(root, 'backend.js'), 'utf8');
