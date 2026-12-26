@@ -1,1 +1,6 @@
-/* /index.html 200
+# SPA routes (/auth, /app/*) are served by Pages Functions.
+# A root 404.html returns HTTP 404 for unknown paths.
+# Do not add a catch-all /* rewrite: that created soft 404s.
+
+/courses    /courses/    301
+/btec       /btec/       301

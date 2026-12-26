@@ -1290,7 +1290,10 @@ function rbRenderNow() {
   if (path === '/') return viewLanding();
   if (path === '/auth') return viewAuth();
   if (path === '/app' || path.startsWith('/app/')) {
-    if (!currentUser()) return go('/auth?mode=login');
+    if (!currentUser()) {
+      const next = path + location.search;
+      return go('/auth?mode=login&next=' + encodeURIComponent(next));
+    }
     const d = data();
     const redo = new URLSearchParams(location.search).get('redo') === '1';
     if (path === '/app/onboarding') return viewOnboarding(d, redo);
@@ -1492,7 +1495,7 @@ function viewLanding() {
     </section>
     <footer><div style="display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;text-align:left">
       <span><strong style="color:var(--heading)">ReviseAI</strong><br>Plan smarter. Revise faster. Achieve more.</span>
-      <span>GCSE · A-level · BTEC<br>203 live courses · Everything free for now</span>
+      <span>GCSE · A-level · BTEC<br><a href="/courses/">Courses</a> · <a href="/btec/">BTEC units</a><br>203 live courses · Everything free for now</span>
       <span>© 2026 ReviseAI</span></div></footer>
   </div>`;
   rbSpotlight(app); rbCountUps(app); rbElasticPreview(app);
@@ -1520,9 +1523,31 @@ function viewLanding() {
 }
 
 /* ---------------- auth ---------------- */
-function viewAuth() {
-  if (currentUser()) return go('/app');
+function seoNextPath() {
   const params = new URLSearchParams(location.search);
+  let next = params.get('next') || '';
+  try { if (!next) next = sessionStorage.getItem('reviseai-next') || ''; } catch (e) {}
+  if (!next.startsWith('/app') || next.startsWith('//') || next.includes('://')) return '';
+  try { sessionStorage.setItem('reviseai-next', next); } catch (e) {}
+  return next;
+}
+function consumeSeoNext() {
+  const next = seoNextPath();
+  try { sessionStorage.removeItem('reviseai-next'); } catch (e) {}
+  return next || '/app';
+}
+function applySeoSubject(d, catalog) {
+  const slug = new URLSearchParams(location.search).get('subject');
+  if (!slug || !catalog) return;
+  const course = catalog.find(c => c.level === 'BTEC' && c.slug === slug);
+  if (!course) return;
+  d.course = { level: course.level, board: course.board, slug: course.slug };
+  saveData(d);
+}
+function viewAuth() {
+  if (currentUser()) return go(consumeSeoNext());
+  const params = new URLSearchParams(location.search);
+  seoNextPath();
   let mode = params.get('mode') === 'signup' ? 'signup' : 'login'; // plain /auth = login, like the original
   let email = '';
   let checkEmail = null;   // set after signup when email confirmation is on
@@ -1692,14 +1717,14 @@ function viewAuth() {
             await syncDown();
             btnDone(btn, 'Account created');
             toast('Welcome to ReviseAI, ' + name.split(' ')[0] + '!', 'success');
-            go('/app');
+            go(consumeSeoNext());
           } else {
             await Backend.signIn(em, pass);
             await syncDown();
             const u = currentUser();
             btnDone(btn, 'Welcome back');
             toast('Welcome back' + (u ? ', ' + u.name.split(' ')[0] : '') + '!', 'success');
-            go('/app');
+            go(consumeSeoNext());
           }
         } catch (err) {
           const msg = String(err && err.message || '');
@@ -1733,14 +1758,14 @@ function viewAuth() {
         store.set('reviseai_data_' + em, emptyState());
         store.set('reviseai_session', { email: em });
         toast('Welcome to ReviseAI, ' + name.split(' ')[0] + '!', 'success');
-        go('/app');
+        go(consumeSeoNext());
       } else {
         const u = all[em];
         if (!u) { notice = { text: 'No account found for that email. Sign up free to get started.' }; draw(); return; }
         if (u.passHash !== demoHash(em + ':' + pass)) { notice = { text: 'Incorrect password. Try again or use Forgot password.' }; draw(); return; }
         store.set('reviseai_session', { email: em });
         toast('Welcome back, ' + u.name.split(' ')[0] + '!', 'success');
-        go('/app');
+        go(consumeSeoNext());
       }
     };
   }
@@ -5827,6 +5852,7 @@ function viewCoursework(main, d) {
     ${head('Coursework Coach', 'Pick a unit. See exactly what Pass, Merit and Distinction need, tick criteria off, and check your draft.')}
     <div id="cw-picker"></div>
     <div id="cw-zone" class="mt">${loadingHTML('coursework units')}</div>`;
+  loadCatalog().then(catalog => applySeoSubject(d, catalog)).catch(() => {});
   mountCoursePicker($('#cw-picker'), d, course => {
     const zone = $('#cw-zone');
     if (course.level !== 'BTEC') {
@@ -5865,6 +5891,7 @@ function viewCourseworkUnit(main, d) {
   main.innerHTML = screenHead('/app/coursework', 'Coursework Coach', 'Unit ' + unitNo, 'Loading…') +
     '<div id="cw-zone">' + loadingHTML('unit criteria') + '</div>';
   loadCatalog().then(catalog => {
+    applySeoSubject(d, catalog);
     const course = currentCourse(d, catalog);
     if (course.level !== 'BTEC') {
       $('#cw-zone').innerHTML = '<div class="card empty">The Coursework Coach is for BTEC assignments. ' +
