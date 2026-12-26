@@ -1231,6 +1231,7 @@ function overlayHTML(course, overlay) {
     if (!m) return raw;
     const label = m[1].replace(/_/g, ' ').replace(/\b\w/g, ch => ch.toUpperCase());
     if (/^(paper|route|qualification)$/i.test(m[1])) return m[2].trim();
+    if (m[2].trim().toLowerCase().startsWith(m[1].toLowerCase())) return m[2].trim();
     return label + ': ' + m[2].trim();
   };
   const tidy = s => {
