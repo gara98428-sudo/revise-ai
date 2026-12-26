@@ -1624,3 +1624,62 @@ html.pwa-standalone .app-shell{padding-top:env(safe-area-inset-top)}
 .se-hud .xp-pill{animation:xpPop .45s cubic-bezier(.34,1.56,.64,1)}
 @keyframes xpPop{0%{transform:scale(.8)}60%{transform:scale(1.15)}100%{transform:scale(1)}}
 @media (prefers-reduced-motion:reduce){.se-hud .xp-pill{animation:none}}
+
+/* ---------- static SEO pages ---------- */
+.seo-body{min-height:100vh}
+.seo-skip{position:absolute;left:-999px;top:8px;background:var(--card);color:var(--heading);padding:8px 12px;border-radius:12px}
+.seo-skip:focus{left:8px;z-index:20}
+.seo-body .nav{gap:12px;flex-wrap:wrap}
+.seo-body .nav-right{flex-wrap:wrap;justify-content:flex-end}
+.seo-body .nav-right .btn-ghostnav{display:inline-flex;padding:0 10px;font-size:13px}
+@media(min-width:720px){.seo-body .nav-right .btn-ghostnav{padding:0 16px;font-size:14px}}
+.seo-crumbs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0 20px;color:var(--muted-fg);font-size:14px}
+.seo-crumbs a{color:var(--primary);font-weight:700}
+.seo-hero{padding:12px 0 28px}
+.seo-hero h1{font-size:40px;margin:12px 0}
+@media(min-width:768px){.seo-hero h1{font-size:56px}}
+.seo-lede{font-size:18px;max-width:720px;margin:0 0 20px}
+.seo-cta-actions{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0}
+.seo-hub-grid,.seo-course-grid,.seo-flash-grid{display:grid;gap:20px;grid-template-columns:1fr}
+@media(min-width:720px){.seo-hub-grid,.seo-course-grid{grid-template-columns:1fr 1fr}}
+@media(min-width:1040px){.seo-course-grid{grid-template-columns:1fr 1fr 1fr}.seo-flash-grid{grid-template-columns:1fr 1fr}}
+.seo-hub-card,.seo-course-card{display:block;color:inherit}
+.seo-hub-card:hover,.seo-course-card:hover{transform:translateY(-2px)}
+.seo-hub-soon{opacity:.82}
+.seo-kicker{font-size:13px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--primary);margin:0 0 8px;overflow-wrap:anywhere}
+.seo-go{display:inline-block;margin-top:12px;font-weight:800;color:var(--heading)}
+.seo-body .card{margin:0 0 20px}
+.seo-body h2{font-size:28px;margin:0 0 12px}
+.seo-body h3{font-size:20px;margin:16px 0 8px}
+.seo-dl{display:grid;gap:12px;margin:0 0 16px}
+@media(min-width:720px){.seo-dl{grid-template-columns:1fr 1fr}}
+.seo-dl dt{font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--muted-fg)}
+.seo-dl dd{margin:4px 0 0;color:var(--heading);font-weight:700;overflow-wrap:anywhere;word-break:break-word}
+.seo-dl>div{min-width:0}
+.seo-table-wrap{overflow-x:auto}
+.seo-table{width:100%;border-collapse:collapse;font-size:15px}
+.seo-table th,.seo-table td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+.seo-table th{color:var(--heading);font-size:13px;text-transform:uppercase;letter-spacing:.03em}
+.seo-table a{color:var(--primary);font-weight:800}
+.seo-suite{display:inline-block;margin-left:8px;font-size:11px;font-weight:800;color:var(--muted-fg)}
+.seo-unit-links{margin:0;padding-left:18px}
+.seo-unit-links li{margin:8px 0}
+.seo-unit-links a{color:var(--primary);font-weight:700}
+.seo-flash{background:var(--card);border-radius:24px;padding:20px;box-shadow:var(--shadow-card)}
+.seo-flash h3{margin:0 0 8px;font-size:18px}
+.seo-faq{margin:12px 0 24px}
+.seo-cta{background:linear-gradient(180deg,var(--card),color-mix(in srgb,var(--primary) 8%,var(--card)))}
+.seo-foot{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;text-align:left}
+.seo-foot a{color:var(--primary);font-weight:700}
+.seo-404{padding:48px 0 80px}
+.seo-crit-notes td{background:color-mix(in srgb,var(--muted) 70%,transparent);font-size:14px;overflow-wrap:anywhere}
+@media(max-width:719px){
+  .seo-crit-table,.seo-crit-table tbody,.seo-crit-table tr,.seo-crit-table td{display:block;width:100%}
+  .seo-crit-table thead{display:none}
+  .seo-crit-table tr{border-bottom:1px solid var(--border);padding:8px 0}
+  .seo-crit-table td{border:0;padding:4px 0}
+  .seo-crit-notes td{padding:8px 10px;border-radius:12px}
+}
+.seo-aims{margin:0;padding-left:18px}
+.seo-aims li{margin:8px 0;color:var(--heading)}
+.seo-sizes{margin:0;padding-left:18px}
