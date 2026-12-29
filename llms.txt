@@ -1,0 +1,16 @@
+# ReviseAI
+
+> ReviseAI is a free revision platform for GCSE, A-Level, AS Level and BTEC students, organised by exam board and subject across 203 live courses. Everything is free: no card, no paywall.
+
+## What it does
+
+- Spec-matched lessons by topic.
+- AI flashcards and quizzes by topic.
+- An AI tutor that explains rather than just answering.
+- A BTEC coursework coach that checks drafts against Pass, Merit and Distinction criteria and says what is met, what is not yet, and the next fix. It never writes assessed work for the student.
+- Readiness tracking by unit, with streaks and XP.
+- For students aged 13 and over.
+
+## Pages
+
+- [Home](https://reviseaii.co.uk/): overview and sign-up.

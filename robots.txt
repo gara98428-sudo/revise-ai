@@ -1,4 +1,20 @@
 User-agent: *
 Allow: /
 
+# AI search crawlers: allowed so ReviseAI can be found and cited in AI answers.
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Claude-SearchBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
 Sitemap: https://reviseaii.co.uk/sitemap.xml
